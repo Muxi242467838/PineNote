@@ -18,6 +18,8 @@ partial class Pine{
             var input=new TextBox{MaxLength=1000,BackColor=tint,ForeColor=ink};
             var info=new Label{Dock=DockStyle.Top,Height=Px(27),ForeColor=accent,Text="正在读取消息…"};
             var send=new System.Windows.Forms.Button{Text="发送",BackColor=accent,ForeColor=paper,FlatStyle=FlatStyle.Flat};
+            send.FlatAppearance.BorderSize=0;
+            SoftCorners(send,8);
             footer.Controls.AddRange(new Control[]{info,input,send});
             footer.Resize+=delegate{input.SetBounds(0,Px(32),footer.Width-Px(90),Px(32));send.SetBounds(footer.Width-Px(80),Px(29),Px(80),Px(32));};
             view.Controls.Add(log);view.Controls.Add(footer);view.AcceptButton=send;

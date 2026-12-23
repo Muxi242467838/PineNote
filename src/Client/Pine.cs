@@ -165,24 +165,45 @@ partial class Pine : Form {
         Point p=box.GetPositionFromCharIndex(pos);
         return new Rectangle(p.X+1,p.Y+Math.Max(1,(normal.Height-Px(15))/2),Px(15),Px(15));
     }
+    // 用三个整数矩形拼出阶梯角，保留主题配色和原有点击区域。
+    static void PixelFace(Graphics g,Rectangle r,int step,Color color){
+        using(var brush=new SolidBrush(color)){
+            g.FillRectangle(brush,r.X+2*step,r.Y,r.Width-4*step,r.Height);
+            g.FillRectangle(brush,r.X+step,r.Y+step,r.Width-2*step,r.Height-2*step);
+            g.FillRectangle(brush,r.X,r.Y+2*step,r.Width,r.Height-4*step);
+        }
+    }
+    static readonly string[] taskTick={".....#","....#.","#..#..",".##..."};
+    // 工具栏和任务勾共用同一套点阵语法，按整数像素居中。
+    static void DrawSprite(Graphics g,string[] rows,Rectangle area,int unit,Color inkColor,Color detail){
+        int x=area.X+(area.Width-rows[0].Length*unit)/2;
+        int y=area.Y+(area.Height-rows.Length*unit)/2;
+        using(var dark=new SolidBrush(inkColor))
+        using(var light=new SolidBrush(detail)){
+            for(int j=0;j<rows.Length;j++)
+                for(int i=0;i<rows[j].Length;i++)
+                    if(rows[j][i]!='.')g.FillRectangle(rows[j][i]=='#'?dark:light,x+i*unit,y+j*unit,unit,unit);
+        }
+    }
     void DrawTasks(Graphics g){
         if(plain||painting||tasks.Count==0)return;
-        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using(var pen=new Pen(accent,Px(1)+0.5f))
-        using(var fill=new SolidBrush(accent))
-        using(var check=new Pen(paper,Px(2))){
-            int top=box.GetCharIndexFromPosition(Point.Empty);foreach(Point t in tasks){if(t.X+32<top)continue;
-                var r=TaskRect(t.X);if(r.Top>box.Height)break;
-                if(!r.IntersectsWith(box.ClientRectangle))continue;
-                string label;
-                if(taskLabels.TryGetValue(t.X,out label)){
-                    Rectangle area=new Rectangle(0,r.Y-Px(3),r.X-Px(4),r.Height+Px(6));
-                    TextRenderer.DrawText(g,label,taskFont,area,muted,TextFormatFlags.NoPadding|TextFormatFlags.Right|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
-                }
-                if(t.Y<0){g.DrawRectangle(pen,r);continue;}
-                g.FillRectangle(fill,r);
-                g.DrawLines(check,new Point[]{new Point(r.Left+Px(3),r.Top+Px(7)),new Point(r.Left+Px(6),r.Top+Px(11)),new Point(r.Right-Px(3),r.Top+Px(4))});
+        int edge=Px(1);
+        int top=box.GetCharIndexFromPosition(Point.Empty);
+        foreach(Point t in tasks){if(t.X+32<top)continue;
+            var r=TaskRect(t.X);if(r.Top>box.Height)break;
+            if(!r.IntersectsWith(box.ClientRectangle))continue;
+            string label;
+            if(taskLabels.TryGetValue(t.X,out label)){
+                Rectangle area=new Rectangle(0,r.Y-Px(3),r.X-Px(4),r.Height+Px(6));
+                TextRenderer.DrawText(g,label,taskFont,area,muted,TextFormatFlags.NoPadding|TextFormatFlags.Right|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
             }
+            PixelFace(g,r,edge,accent);
+            if(t.Y<0){
+                r.Inflate(-edge,-edge);
+                PixelFace(g,r,edge,paper);
+                continue;
+            }
+            DrawSprite(g,taskTick,r,Math.Max(1,(r.Width-2*edge)/6),paper,paper);
         }
     }
 
@@ -249,15 +270,32 @@ partial class Pine : Form {
         {"引用","..##...##./.##...##../##...##.../####.####./####.####./####.####./........../..++++++++"},
         {"源码 / 高亮","###########/#.........#/#.#.......#/#..#......#/#...#.....#/#..#......#/#.#..++++.#/#.........#/###########"}
     };
-    void Round(Graphics g,Rectangle r,int radius,Color color){
+    static void RoundedPath(System.Drawing.Drawing2D.GraphicsPath path,Rectangle r,int radius){
         int d=Math.Min(radius*2,Math.Min(r.Width,r.Height));
         if(d<1)return;
+        path.AddArc(r.Left,r.Top,d,d,180,90);path.AddArc(r.Right-d,r.Top,d,d,270,90);
+        path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(r.Left,r.Bottom-d,d,d,90,90);
+        path.CloseFigure();
+    }
+    // 保留系统按钮的键盘、焦点及按压行为，只调整外轮廓。
+    void SoftCorners(Control control,int radius){
+        EventHandler update=delegate{
+            if(control.Width<2||control.Height<2)return;
+            using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+                RoundedPath(path,new Rectangle(Point.Empty,control.Size),Px(radius));
+                control.Region=new Region(path);
+            }
+        };
+        control.SizeChanged+=update;
+        update(control,EventArgs.Empty);
+    }
+    void Round(Graphics g,Rectangle r,int radius,Color color){
+        if(r.Width<1||r.Height<1||radius<1)return;
         var state=g.Save();
         using(var path=new System.Drawing.Drawing2D.GraphicsPath())
         using(var fill=new SolidBrush(color)){
-            path.AddArc(r.Left,r.Top,d,d,180,90);path.AddArc(r.Right-d,r.Top,d,d,270,90);
-            path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(r.Left,r.Bottom-d,d,d,90,90);
-            path.CloseFigure();g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            RoundedPath(path,r,radius);
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.FillPath(fill,path);
         }
         g.Restore(state);
@@ -291,17 +329,21 @@ partial class Pine : Form {
             var b=(ToolStripButton)e.Item;
             if(b.Placement!=ToolStripItemPlacement.Main){base.OnRenderButtonBackground(e);return;}
             var g=e.Graphics;
-            if(b.Checked||b.Selected||b.Pressed)
-                p.Round(g,new Rectangle(0,0,b.Width-1,b.Height-1),p.Px(8),p.Wash(b.Pressed?35:b.Checked?24:13));
-            var rows=(string[])b.Tag;
-            int unit=Math.Max(1,(int)Math.Round(1.65*p.scale));
-            int x=(b.Width-rows[0].Length*unit)/2,y=(b.Height-rows.Length*unit)/2;
-            using(var dark=new SolidBrush(b.Checked?p.accent:p.ink))
-            using(var light=new SolidBrush(p.Wash(68))){
-                for(int j=0;j<rows.Length;j++)
-                    for(int i=0;i<rows[j].Length;i++)
-                        if(rows[j][i]!='.')g.FillRectangle(rows[j][i]=='#'?dark:light,x+i*unit,y+j*unit,unit,unit);
+            int step=p.Px(2);
+            var area=new Rectangle(Point.Empty,b.Size);
+            if(b.Checked||b.Selected||b.Pressed){
+                var face=new Rectangle(step,step,b.Width-2*step,b.Height-3*step);
+                // 按下时面板和图标一起下移，静止时仍保留圆角分组。
+                if(b.Pressed){
+                    area.Offset(0,step);
+                    face.Offset(0,step);
+                }else{
+                    PixelFace(g,new Rectangle(face.X,face.Y+step,face.Width,face.Height),step,p.Wash(b.Checked?48:29));
+                }
+                PixelFace(g,face,step,p.Wash(b.Pressed?35:b.Checked?24:13));
             }
+            int unit=Math.Max(1,(int)Math.Round(1.65*p.scale));
+            DrawSprite(g,(string[])b.Tag,area,unit,b.Checked?p.accent:p.ink,p.Wash(68));
         }
         protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e){
             p.Round(e.Graphics,new Rectangle(0,0,e.Item.Width-1,e.Item.Height-1),p.Px(12),e.Item.Selected?p.Wash(15):p.tint);

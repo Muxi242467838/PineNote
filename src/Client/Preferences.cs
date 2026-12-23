@@ -84,6 +84,7 @@ partial class Pine {
     void Settings(){
         using(var form=new Form{Text="PineNote设置",Icon=Icon,StartPosition=FormStartPosition.CenterParent,BackColor=paper,ForeColor=ink,Font=nav,AutoScaleMode=AutoScaleMode.None,ClientSize=new Size(Px(668),Px(410)),MaximizeBox=false,MinimizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
             var menu=new Panel{Dock=DockStyle.Left,Width=Px(154),BackColor=tint};
+            SoftCorners(form,10);
             form.Controls.Add(menu);
             LabelAt(menu,"PineNote设置",20,18,112,true);
             string[] titles={"主题与编辑","好友与账号","快捷键","局域网"};
@@ -150,10 +151,10 @@ partial class Pine {
             ActionButton(shortcuts,"恢复默认快捷键",20,275,150,()=>{var d=new Options();for(int i=0;i<6;i++)combos[i].SelectedItem=d.keys[i];});
             LabelAt(network,"共享服务地址",20,60,440);
             var addr=new TextBox{Text=endpoint??"",ReadOnly=self!=null};
-            addr.SetBounds(Px(20),Px(93),Px(448),Px(30));network.Controls.Add(addr);
+            InputFrame(network,addr,20,93,448,34);
             LabelAt(network,"服务器证书指纹（SHA-256）",20,145,449);
             var pin=new TextBox{Text=opt.pin,ReadOnly=self!=null,Multiline=true};
-            pin.SetBounds(Px(20),Px(179),Px(448),Px(59));network.Controls.Add(pin);
+            InputFrame(network,pin,20,179,448,59);
             LabelAt(network,self==null?"地址留空使用本机，共享地址需以 /pine 结尾。":"请先退出账号，再切换服务器。",20,260,454);
             LabelAt(network,"使用可信公共 HTTPS 证书时，指纹可留空。",20,292,454);
             select(0);

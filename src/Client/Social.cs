@@ -98,21 +98,45 @@ partial class Pine {
             BackColor=primary?accent:tint,ForeColor=primary?paper:ink};
         b.FlatAppearance.BorderSize=0;
         b.SetBounds(Px(x),Px(y),Px(w),Px(32));
+        SoftCorners(b,8);
         b.Click+=delegate{if(!sending)action();};owner.Controls.Add(b);return b;
     }
     void LabelAt(Control owner,string text,int x,int y,int w,bool bold=false){
         var label=new Label{Text=text,Font=bold?navBold:nav,ForeColor=bold?accent:ink,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,UseMnemonic=false};
         label.SetBounds(Px(x),Px(y),Px(w),Px(26));owner.Controls.Add(label);
     }
+    // 外框负责主题描边，原生文本框继续处理输入法、选择和密码遮挡。
+    void InputFrame(Control owner,TextBox t,int x,int y,int width,int height){
+        var frame=new Panel();
+        frame.SetBounds(Px(x),Px(y),Px(width),Px(height));
+        owner.Controls.Add(frame);
+        t.BorderStyle=BorderStyle.None;
+        t.BackColor=tint;
+        t.ForeColor=ink;
+        frame.Controls.Add(t);
+        int pad=Px(10);
+        t.SetBounds(pad,t.Multiline?Px(6):(frame.Height-t.PreferredHeight)/2,frame.Width-2*pad,frame.Height-Px(12));
+        frame.Paint+=(s,e)=>{
+            var r=frame.ClientRectangle;
+            Round(e.Graphics,r,Px(8),t.Focused?accent:Wash(32));
+            r.Inflate(-Px(1),-Px(1));
+            Round(e.Graphics,r,Px(7),tint);
+        };
+        frame.Click+=delegate{t.Focus();};
+        t.GotFocus+=delegate{frame.Invalidate();};
+        t.LostFocus+=delegate{frame.Invalidate();};
+    }
     TextBox Field(string title,int y,string value,int max,bool secret=false){
         LabelAt(area,title,48,y,435);
-        var t=new TextBox{Text=value,MaxLength=max,UseSystemPasswordChar=secret,BackColor=tint,ForeColor=ink,BorderStyle=BorderStyle.FixedSingle};
-        t.SetBounds(Px(48),Px(y+30),Px(435),Px(30));area.Controls.Add(t);return t;
+        var t=new TextBox{Text=value,MaxLength=max,UseSystemPasswordChar=secret,AccessibleName=title};
+        InputFrame(area,t,48,y+30,435,34);
+        return t;
     }
     void OpenAccount(int tab){
         using(dialog=new Form{Text="PineNote  ·  "+(String.IsNullOrEmpty(endpoint)?"本机账号":"共享账号"),Icon=Icon,BackColor=paper,ForeColor=ink,
             Font=nav,AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
             MaximizeBox=false,MinimizeBox=false,ClientSize=new Size(Px(540),Px(450))}){
+            SoftCorners(dialog,10);
             area=new Panel{Dock=DockStyle.Fill};
             notice=new Label{Dock=DockStyle.Bottom,Height=Px(38),ForeColor=accent,BackColor=tint,TextAlign=ContentAlignment.MiddleCenter,UseMnemonic=false};
             dialog.Controls.Add(area);dialog.Controls.Add(notice);
@@ -141,18 +165,26 @@ partial class Pine {
     }
     void Auth(bool signup){
         ResetArea();
+        dialog.ClientSize=new Size(Px(540),Px(signup?412:338));
+        // 使用工具栏的点阵格式绘制小松树，随主题着色。
+        var pine=new Panel();
+        pine.SetBounds(Px(448),Px(22),Px(35),Px(35));
+        var tree="....#..../...###.../..#####../...###.../..#####../.#######./..#####../.#######./#########/....+..../....+....".Split('/');
+        pine.Paint+=(s,e)=>DrawSprite(e.Graphics,tree,pine.ClientRectangle,Px(2),accent,ink);
+        area.Controls.Add(pine);
         ActionButton(area,"登录",48,24,104,()=>Auth(false),!signup);
         ActionButton(area,"注册",158,24,104,()=>Auth(true),signup);
         var login=Field("账号    3–32 位，字母开头，可含数字和下划线",74,"",32);
         var password=Field("密码    8–128 位",148,"",128,true);
         var nick=signup?Field("公开昵称    最多 20 字",222,"",20):null;
-        dialog.AcceptButton=ActionButton(area,signup?"注册并登录":"登录PineNote",48,310,435,()=>{
+        dialog.AcceptButton=ActionButton(area,signup?"注册并登录":"登录 PineNote",48,signup?312:238,435,()=>{
             Submit(signup?"register":"login",new{login=login.Text,password=password.Text,nick=signup?nick.Text:""},r=>Profile());
         },true);
         notice.Text=String.IsNullOrEmpty(endpoint)?"本机模式 · 仅同一 Windows 用户下的PineNote账号可互相添加":"共享服务 · "+endpoint;
     }
     void Tabs(int selected){
         ResetArea();
+        dialog.ClientSize=new Size(Px(540),Px(450));
         string[] titles={"个人中心","我的好友","好友申请","搜索好友"};
         for(int j=0;j<4;j++){
             int i=j;
@@ -177,7 +209,7 @@ partial class Pine {
     void Search(Person[] people){
         Tabs(3);
         var t=new TextBox{Text=query,MaxLength=32,BackColor=tint,ForeColor=ink};
-        t.SetBounds(Px(20),Px(64),Px(385),Px(30));area.Controls.Add(t);
+        InputFrame(area,t,20,60,385,32);
         dialog.AcceptButton=ActionButton(area,"搜索",418,60,100,()=>{
             query=t.Text.Trim();Submit("search",new{term=query},r=>Search(r.people));
         },true);
