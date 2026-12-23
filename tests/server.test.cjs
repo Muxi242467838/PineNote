@@ -1,0 +1,25 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {spawn}=require('node:child_process')
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
+test('registration, consent and chat permissions',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pinenote-test-'))
+ const proc=spawn(process.execPath,['src/Server/Accounts.cjs'],{env:{...process.env,PINE_DATA:dir}})
+ t.after(()=>proc.stdin.end())
+ const lines=require('node:readline').createInterface({input:proc.stdout})[Symbol.asyncIterator]()
+ async function call(op,values){
+  proc.stdin.write(JSON.stringify({op,...values})+'\n')
+  return JSON.parse((await lines.next()).value)
+ }
+ const register=login=>call('register',{login,nick:login,password:require('node:crypto').randomUUID()})
+ const a=await register('alice'),b=await register('bob')
+ const ab={token:a.token,id:b.me.id},ba={token:b.token,id:a.me.id}
+ assert.ok((await call('send',{...ab,body:'before consent'})).error)
+ await call('invite',ab)
+ assert.ok((await call('accept',ab)).error)
+ await call('accept',ba)
+ await call('send',{...ab,body:'Hello PineNote'})
+ assert.equal((await call('chat',ba)).messages[0].body,'Hello PineNote')
+ await call('remove',ba)
+ assert.ok((await call('chat',ab)).error)
+})

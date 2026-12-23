@@ -1,0 +1,53 @@
+name: Windows build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - run: node --test tests/server.test.cjs
+      - name: Compile and validate packages
+        shell: pwsh
+        run: |
+          & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File ./scripts/package.ps1
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $v=(Get-Item artifacts/PineNote.exe).VersionInfo.ProductVersion
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$v" -ne $env:GITHUB_REF_NAME) { throw 'Version mismatch' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PineNote
+          path: |
+            artifacts/PineNote.exe
+            artifacts/PineNote-Windows-x64.zip
+            artifacts/PineNote-Server.zip
+            artifacts/SHA256SUMS.txt
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PineNote
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          unzip -t PineNote-Windows-x64.zip
+          unzip -t PineNote-Server.zip
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "PineNote $GITHUB_REF_NAME" --notes "Windows x64 · MIT · 未签名。离线编辑下载 PineNote.exe。本机账号另需便携包和 Node.js 26。局域网主机使用 Server 包。源码请选择 Source code (zip)。详见仓库 README 和 NOTICE。" PineNote.exe PineNote-Windows-x64.zip PineNote-Server.zip SHA256SUMS.txt
