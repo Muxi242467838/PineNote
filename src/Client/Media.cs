@@ -23,7 +23,7 @@ partial class Pine {
     class Row {
         public int start,height,next=-1;
         public string[] labels,align;
-        public Image[] images;
+        public string[] images;
         public bool header,standalone;
     }
     Font spacer=new Font("Consolas",1);
@@ -44,14 +44,18 @@ partial class Pine {
         }
         thumbs.Add(original,thumb);return thumb;
     }
+    readonly Dictionary<string,Size> dimensions=new Dictionary<string,Size>(StringComparer.OrdinalIgnoreCase);
+    readonly LinkedList<string> recent=new LinkedList<string>();
     void ClearImages(){
+        dimensions.Clear();
+        recent.Clear();
         foreach(var thumb in thumbs.Values)thumb.Dispose();
         thumbs.Clear();
         foreach(var image in cache.Values)image.Dispose();
         cache.Clear();
     }
     static Regex pic=new Regex(@"^!\[([^\]]*)\]\((.+)\)$");
-    Image LocalImage(string link){
+    string LocalImage(string link){
         try{
             string name=Uri.UnescapeDataString(link.Trim().Trim('<','>')).Replace('/','\\');
             if(name.StartsWith(@"\")||name.Contains("://")||!Regex.IsMatch(name,@"\.(png|jpe?g|gif|bmp)$",RegexOptions.IgnoreCase))return null;
@@ -61,13 +65,47 @@ partial class Pine {
             }
             name=Path.GetFullPath(name);
             if(name.StartsWith(@"\\")||!File.Exists(name))return null;
-            Image found;
-            if(cache.TryGetValue(name,out found))return found;
-            if(new FileInfo(name).Length>32000000)return null;
-            using(var input=Image.FromFile(name)){
-                if((long)input.Width*input.Height>40000000)return null;
-                found=new Bitmap(input);
+            // 排版只读取尺寸，避免为整篇笔记提前创建位图。
+            if(dimensions.ContainsKey(name))return name;
+            using(var stream=File.OpenRead(name)){
+                if(stream.Length>32000000)return null;
+                using(var input=Image.FromStream(stream,false,false)){
+                    if((long)input.Width*input.Height>40000000)return null;
+                    dimensions.Add(name,input.Size);
+                }
             }
+            return name;
+        }catch(Exception){return null;}
+    }
+    Image VisibleImage(string name){
+        if(name==null)return null;
+        Image found;
+        if(cache.TryGetValue(name,out found)){
+            recent.Remove(name);
+            recent.AddLast(name);
+            return found;
+        }
+        try{
+            using(var stream=File.OpenRead(name)){
+                if(stream.Length>32000000)return null;
+                using(var input=Image.FromStream(stream,false,false)){
+                    if(input.Size!=dimensions[name])return null;
+                    found=new Bitmap(input);
+                }
+            }
+            while(recent.Count>=8){
+                string key=recent.First.Value;
+                Image old=cache[key];
+                Bitmap thumb;
+                if(thumbs.TryGetValue(old,out thumb)){
+                    thumbs.Remove(old);
+                    thumb.Dispose();
+                }
+                old.Dispose();
+                cache.Remove(key);
+                recent.RemoveFirst();
+            }
+            recent.AddLast(name);
             cache.Add(name,found);
             return found;
         }catch(Exception){return null;}
@@ -87,14 +125,15 @@ partial class Pine {
         bool single=align==null;
         string[] cells=single?new[]{line.Trim()}:Cells(line);
         int height=Px(38),width=MediaWidth()/cells.Length;
-        var row=new Row{start=start,labels=cells,images=new Image[cells.Length],align=align,header=header,standalone=single};
+        var row=new Row{start=start,labels=cells,images=new string[cells.Length],align=align,header=header,standalone=single};
         if(!separator){
             for(int c=0;c<cells.Length;c++){
                 Match m=pic.Match(cells[c]);
                 if(m.Success){
-                    var image=LocalImage(m.Groups[2].Value);
-                    row.images[c]=image;
-                    if(image!=null){
+                    string name=LocalImage(m.Groups[2].Value);
+                    row.images[c]=name;
+                    if(name!=null){
+                        var image=dimensions[name];
                         int h=(int)(image.Height*Math.Min(1.0,Math.Max(1,width-Px(16))/(double)image.Width));
                         height=Math.Max(height,Math.Min(Px(single?380:235),h)+Px(16));
                         continue;
@@ -114,21 +153,25 @@ partial class Pine {
     Rectangle BoundsOf(Row row,int column){
         int w=MediaWidth(),n=row.labels.Length;
         int left=column*w/n;
-        int y=box.GetPositionFromCharIndex(row.start).Y;
-        int height=row.next<0?row.height:box.GetPositionFromCharIndex(row.next).Y-y;
+        int y=PositionOf(row.start).Y;
+        int height=row.next<0?row.height:PositionOf(row.next).Y-y;
         return new Rectangle(left+2,y,(column+1)*w/n-left,Math.Max(1,height));
+    }
+    // 绘制和点击共用按纵坐标定位的二分查找。
+    int FirstRowAt(int y){
+        int lo=0,hi=rows.Count;
+        while(lo<hi){
+            int mid=(lo+hi)/2;
+            if(BoundsOf(rows[mid],0).Bottom<=y)lo=mid+1;else hi=mid;
+        }
+        return lo;
     }
     void DrawMedia(Graphics g){
         if(plain||painting||timer.Enabled||rows.Count==0)return;
         using(var edge=new Pen(Wash(26)))
         using(var bg=new SolidBrush(paper))
         using(var head=new SolidBrush(shadeColor)){
-            int lo=0,hi=rows.Count;
-            while(lo<hi){
-                int mid=(lo+hi)/2;
-                if(BoundsOf(rows[mid],0).Bottom<0)lo=mid+1;else hi=mid;
-            }
-            for(int index=lo;index<rows.Count;index++){
+            for(int index=FirstRowAt(0);index<rows.Count;index++){
                 var row=rows[index];
                 if(BoundsOf(row,0).Top>box.Height)break;
                 for(int j=0;j<row.labels.Length;j++){
@@ -137,7 +180,7 @@ partial class Pine {
                     if(!row.standalone)g.DrawRectangle(edge,r.X,r.Y,r.Width-1,r.Height-1);
                     r.Inflate(-Px(8),-Px(6));
                     if(r.Width<1)continue;
-                    Image im=row.images[j];
+                    Image im=VisibleImage(row.images[j]);
                     if(im!=null){
                         double zoom=Math.Min(1,Math.Min((double)r.Width/im.Width,(double)r.Height/im.Height));
                         int w=(int)(zoom*im.Width),h=(int)(zoom*im.Height);
@@ -146,7 +189,7 @@ partial class Pine {
                         string a=row.standalone?"":row.align[j];
                         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.VerticalCenter;
                         if(a.EndsWith(":"))flags|=a.StartsWith(":")?TextFormatFlags.HorizontalCenter:TextFormatFlags.Right;
-                        TextRenderer.DrawText(g,row.labels[j],row.header?navBold:nav,r,row.header?accent:ink,flags);
+                        TextRenderer.DrawText(g,row.labels[j],row.header?navBold:nav,r,row.header?accent:ink,flags|TextFormatFlags.PreserveGraphicsTranslateTransform);
                     }
                 }
             }
@@ -154,19 +197,22 @@ partial class Pine {
     }
     bool OpenCell(Point pos){
         if(plain||painting||timer.Enabled)return false;
-        foreach(var row in rows){
+        for(int index=FirstRowAt(pos.Y);index<rows.Count;index++){
+            var row=rows[index];
+            if(BoundsOf(row,0).Top>pos.Y)break;
             for(int j=0;j<row.images.Length;j++){
                 if(!BoundsOf(row,j).Contains(pos))continue;
-                var image=row.images[j];
+                var image=VisibleImage(row.images[j]);
                 if(image==null){
                     box.Focus();box.Select(row.start,0);active=true;FormatDoc();return true;
                 }
+                using(var snapshot=new Bitmap(image))
                 using(var view=new Form{Text="图片预览 · 点击查看原尺寸，Esc 关闭",StartPosition=FormStartPosition.CenterParent,Size=Size,BackColor=tint,KeyPreview=true,AutoScroll=true,Icon=Icon}){
-                    var picture=new PictureBox{Dock=DockStyle.Fill,Image=image,SizeMode=PictureBoxSizeMode.Zoom,Cursor=Paper.SystemHand};
+                    var picture=new PictureBox{Dock=DockStyle.Fill,Image=snapshot,SizeMode=PictureBoxSizeMode.Zoom,Cursor=Paper.SystemHand};
                     picture.Click+=delegate{
                         bool zoom=picture.Dock==DockStyle.Fill;
                         picture.Dock=zoom?DockStyle.None:DockStyle.Fill;
-                        if(zoom){picture.Location=Point.Empty;picture.Size=image.Size;}
+                        if(zoom){picture.Location=Point.Empty;picture.Size=snapshot.Size;}
                     };
                     view.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape)view.Close();};
                     view.Controls.Add(picture);view.ShowDialog(this);
@@ -189,9 +235,23 @@ partial class Pine {
         GetScrollInfo(box.Handle,1,ref data);
         int total=Math.Max(1,data.max+1);
         limit=Math.Max(0,total-data.page);
-        int h=Math.Min(rail.Height,Math.Max(Px(36),(int)(rail.Height*(double)data.page/total)));
-        int y=(int)((rail.Height-h)*(double)data.pos/Math.Max(1,limit));
-        return new Rectangle((rail.Width-Px(12))/2,y,Px(12),h);
+        return PixelThumb(rail.ClientRectangle,data.page,total,data.pos);
+    }
+    Rectangle PixelThumb(Rectangle area,int page,int total,int pos){
+        int h=Math.Min(area.Height,Math.Max(Px(36),(int)(area.Height*(double)page/Math.Max(1,total))));
+        int y=(int)((area.Height-h)*(double)pos/Math.Max(1,total-page));
+        return new Rectangle(area.X+(area.Width-Px(12))/2,y,Px(12),h);
+    }
+    void DrawRail(Graphics g,Rectangle r,int height,bool held,Color background){
+        int u=Math.Max(1,Px(2));
+        if(r.Height<2*u)return;
+        using(var track=new SolidBrush(background))
+        using(var fill=new SolidBrush(held?accent:Wash(53))){
+            g.FillRectangle(track,r.X,0,r.Width,height);
+            g.FillRectangle(fill,r.X+u,r.Y,r.Width-2*u,r.Height);
+            g.FillRectangle(fill,r.X,r.Y+u,r.Width,r.Height-2*u);
+            for(int i=-1;i<=1;i++)g.FillRectangle(track,r.X+u,r.Y+r.Height/2+i*2*u,r.Width-2*u,u);
+        }
     }
     void ScrollAt(int y){
         var thumb=Thumb();
@@ -203,10 +263,10 @@ partial class Pine {
     }
     void SetupMedia(Panel page){
         box.ScrollBars=RichTextBoxScrollBars.ForcedVertical;
-        box.hasMedia=()=>!plain&&!painting&&rows.Count>0;
-        box.overlay=g=>{DrawTasks(g);DrawMedia(g);};
-        box.toggle=pos=>ToggleTask(pos)||OpenCell(pos);
-        box.overTask=OverTask;
+        box.hasMedia=()=>!plain&&!painting&&(rows.Count>0||blocks.Count>0);
+        box.overlay=g=>{DrawBlocks(g);DrawTasks(g);DrawMedia(g);};
+        box.toggle=pos=>LanguageHit(pos,true)||ToggleTask(pos)||OpenCell(pos);
+        box.overTask=pos=>LanguageHit(pos,false)||OverTask(pos);
         // 原生滚动区仍负责文本滚动，独立的像素滑轨固定在窗口右沿。
         page.Controls.Add(scrollMask);scrollMask.BringToFront();
         page.Controls.Add(rail);rail.BringToFront();
@@ -223,18 +283,11 @@ partial class Pine {
             position();
             if(!painting&&rows.Count>0){timer.Stop();timer.Start();}
         };
-        box.VScroll+=delegate{if(!painting){rail.Invalidate();if(rows.Count>0||tasks.Count>0)box.Invalidate(false);}};
+        box.VScroll+=delegate{if(!painting){rail.Invalidate();if(rows.Count>0||tasks.Count>0||blocks.Count>0)box.Invalidate(false);}};
         rail.Paint+=(s,e)=>{
             var g=e.Graphics;g.Clear(paper);
             var r=Thumb();if(limit==0)return;
-            int u=Math.Max(1,Px(2));
-            using(var track=new SolidBrush(tint))
-            using(var fill=new SolidBrush(drag>=0?accent:Wash(53))){
-                g.FillRectangle(track,r.X,0,r.Width,rail.Height);
-                g.FillRectangle(fill,r.X+u,r.Y,r.Width-2*u,r.Height);
-                g.FillRectangle(fill,r.X,r.Y+u,r.Width,r.Height-2*u);
-                for(int i=-1;i<=1;i++)g.FillRectangle(track,r.X+u,r.Y+r.Height/2+i*2*u,r.Width-2*u,u);
-            }
+            DrawRail(g,r,rail.Height,drag>=0,tint);
         };
         rail.MouseDown+=(s,e)=>{
             if(e.Button!=MouseButtons.Left)return;

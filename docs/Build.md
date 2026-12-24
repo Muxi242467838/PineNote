@@ -1,6 +1,6 @@
 # 从源码构建
 
-Windows x64，.NET Framework 4.8，PowerShell 7。先解压源码，进入仓库根目录。
+Windows x64，.NET Framework 4.8，PowerShell 7.2 或更高版本。打包和账号测试还需要 Node.js 26 x64。先解压源码，进入仓库根目录。
 
 ```powershell
 & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File .\scripts\build.ps1
@@ -16,4 +16,6 @@ node --test tests/server.test.cjs
 & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File .\scripts\test.ps1
 ```
 
-维护者更新 Version.cs 和变更记录后，推送与产品版本对应的 v 标签即可触发自动发布。常规提交只编译和测试。
+编译器需要 .NET Framework 自带的 System.IO.Compression，文档导出无需安装 Office。完整桌面测试会检查导出样例、账号切换、成长进度及侧栏布局，生成的临时文件保存在 work 和 artifacts 中。
+
+发布前同步更新 Version.cs、PineNote.manifest、下载链接和变更记录。推送与产品版本对应的 v 标签即可触发自动发布。常规提交只编译和测试。

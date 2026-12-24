@@ -22,7 +22,11 @@ partial class Pine{
             SoftCorners(send,8);
             footer.Controls.AddRange(new Control[]{info,input,send});
             footer.Resize+=delegate{input.SetBounds(0,Px(32),footer.Width-Px(90),Px(32));send.SetBounds(footer.Width-Px(80),Px(29),Px(80),Px(32));};
-            view.Controls.Add(log);view.Controls.Add(footer);view.AcceptButton=send;
+            var badge=new Panel();
+            badge.SetBounds(Px(40),Px(7),HasLevel(peer)?BadgeWidth(peer.level):0,Px(18));
+            badge.Paint+=(s,e)=>{if(HasLevel(peer))DrawFriendLevel(e.Graphics,peer.level,badge.ClientRectangle);};
+            var body=ThemeFrame(view,true,badge);
+            body.Controls.Add(log);body.Controls.Add(footer);view.AcceptButton=send;
             bool loading=false,closed=false;
             long last=0;
             Func<bool,Task> sync=async write=>{
@@ -36,6 +40,11 @@ partial class Pine{
                     var r=await Request(write?"send":"chat",new{id=peer.id,body=text,after=last});
                     if(closed)return;
                     if(r.error!=null){info.Text=r.error;poll.Stop();return;}
+                    if(r.level!=peer.level){
+                        peer.level=r.level;
+                        badge.Width=HasLevel(peer)?BadgeWidth(peer.level):0;
+                        badge.Invalidate();
+                    }
                     if(write)input.Clear();
                     foreach(var m in r.messages){
                         if(m.seq<=last)continue;

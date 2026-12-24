@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows.Forms;
 using System.Drawing;
 using System.IO;
@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 partial class Pine {
     public class Options{
+        public bool clipboardImage=false;
         public int margin=32;public bool remember=true,alerts=true,presence=true,literal=false,fast=true;
         public string address="",pin="";
         public string[] keys={"S","Shift+S","O","N","B","I"};
@@ -21,6 +22,10 @@ partial class Pine {
 #else
         return Path.Combine(Path.GetDirectoryName(pref),name);
 #endif
+    }
+    void WriteOptions(Options value){
+        Directory.CreateDirectory(Path.GetDirectoryName(Config("preferences.json")));
+        File.WriteAllText(Config("preferences.json"),new JavaScriptSerializer().Serialize(value));
     }
     void ReadOptions(){
         try{opt=new JavaScriptSerializer().Deserialize<Options>(File.ReadAllText(Config("preferences.json")))??new Options();}
@@ -81,11 +86,79 @@ partial class Pine {
         int inset=Math.Min(desired,limit);
         editorPage.Padding=new Padding(inset,Px(12),inset,Px(6));
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="SendMessageW")]
+    static extern IntPtr CaptionMessage(IntPtr window,int message,IntPtr hit,IntPtr position);
+
+    // 标题和正文分区，主题边线只占外侧一像素，正文沿用原有坐标。
+    Panel ThemeFrame(Form window,bool resizable=false,Panel badge=null){
+        string title=window.Text;
+        Size content=window.ClientSize;
+        int edge=Px(1),height=Px(32);
+        Padding inset=window.Padding;
+        window.AccessibleName=title;
+        if(resizable){
+            // 聊天保留原生可调边框，去掉系统标题。
+            window.ControlBox=false;
+            window.Text="";
+            window.ShowIcon=false;
+        }else{
+            window.FormBorderStyle=FormBorderStyle.None;
+            SoftCorners(window,10);
+        }
+        window.BackColor=Wash(38);
+        window.Padding=new Padding(edge);
+        window.ClientSize=new Size(content.Width+2*edge,content.Height+height+2*edge);
+        // 固定弹窗合成正文和子控件后再显示，避免切换时露出空白背景。
+        Panel body=resizable?new Panel():new EditorSurface();
+        body.Dock=DockStyle.Fill;
+        body.BackColor=paper;
+        body.Padding=inset;
+        var bar=new Panel{Dock=DockStyle.Top,Height=height,BackColor=Wash(13)};
+        if(badge!=null){
+            bar.Controls.Add(badge);
+            badge.SizeChanged+=delegate{bar.Invalidate();};
+        }
+        window.Controls.Add(body);
+        window.Controls.Add(bar);
+        var tree="....#..../...###.../..#####../...###.../..#####../.#######./..#####../.#######./#########/....+..../....+....".Split('/');
+        bar.Paint+=(s,e)=>{
+            DrawSprite(e.Graphics,tree,new Rectangle(Px(6),0,height,height),Math.Max(1,height/14),accent,ink);
+            var bounds=new Rectangle(Px(40),0,Math.Max(0,bar.Width-Px(resizable?160:85)),height);
+            if(badge!=null&&badge.Width>0){
+                int shift=badge.Width+Px(6);
+                bounds.X+=shift;
+                bounds.Width=Math.Max(0,bounds.Width-shift);
+            }
+            TextRenderer.DrawText(e.Graphics,title,nav,bounds,ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        };
+        bar.Resize+=delegate{bar.Invalidate();};
+        bar.MouseDown+=(s,e)=>{
+            if(e.Button!=MouseButtons.Left)return;
+            bar.Capture=false;
+            Point at=bar.PointToScreen(e.Location);
+            CaptionMessage(window.Handle,0xA1,new IntPtr(2),new IntPtr((at.Y<<16)|(at.X&65535)));
+        };
+        Action<string,string,Action> add=(symbol,name,click)=>{
+            var button=new System.Windows.Forms.Button{Text=symbol,AccessibleName=name,Dock=DockStyle.Right,Width=Px(38),FlatStyle=FlatStyle.Flat,ForeColor=ink,TabStop=false,Cursor=Paper.SystemHand};
+            button.FlatAppearance.BorderSize=0;
+            button.FlatAppearance.MouseOverBackColor=Wash(26);
+            button.Click+=delegate{click();};
+            bar.Controls.Add(button);
+        };
+        add("×","关闭",window.Close);
+        if(resizable){
+            Action zoom=()=>window.WindowState=window.WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;
+            add("□","最大化或还原",zoom);
+            add("−","最小化",()=>window.WindowState=FormWindowState.Minimized);
+            bar.MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)zoom();};
+        }
+        return body;
+    }
     void Settings(){
         using(var form=new Form{Text="PineNote设置",Icon=Icon,StartPosition=FormStartPosition.CenterParent,BackColor=paper,ForeColor=ink,Font=nav,AutoScaleMode=AutoScaleMode.None,ClientSize=new Size(Px(668),Px(410)),MaximizeBox=false,MinimizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
             var menu=new Panel{Dock=DockStyle.Left,Width=Px(154),BackColor=tint};
-            SoftCorners(form,10);
-            form.Controls.Add(menu);
+            var body=ThemeFrame(form);
+            body.Controls.Add(menu);
             LabelAt(menu,"PineNote设置",20,18,112,true);
             string[] titles={"主题与编辑","好友与账号","快捷键","局域网"};
             string[] icons={"..#####../.#.....#./#..#.#..#/#.......#/#.#...##./#....#.../.#.#..#../..####...",glyphs[2],"#########/#.......#/#.#.#.#.#/#.......#/#.#.#.#.#/#.......#/#.#####.#/#########","..#####../..#...#../..#####../....#..../.#######./.#.....#./###...###/#.#...#.#/###...###"};
@@ -93,13 +166,14 @@ partial class Pine {
             int selected=0;
             Action<int> select=n=>{
                 selected=n;
-                for(int i=0;i<4;i++)pages[i].Visible=n==i;
+                pages[n].Visible=true;
+                for(int i=0;i<4;i++)if(n!=i)pages[i].Visible=false;
                 menu.Invalidate(true);
             };
             for(int j=0;j<4;j++){
                 int index=j;
                 var page=new Panel{Visible=false};page.SetBounds(Px(164),Px(6),Px(500),Px(336));
-                form.Controls.Add(page);pages[j]=page;
+                body.Controls.Add(page);pages[j]=page;
                 LabelAt(page,titles[j],20,15,430,true);
                 var entry=new System.Windows.Forms.Button{FlatStyle=FlatStyle.Flat,Cursor=Paper.SystemHand,AccessibleName=titles[j],TabStop=true};
                 entry.FlatAppearance.BorderSize=0;
@@ -131,8 +205,9 @@ partial class Pine {
             Func<Panel,string,int,bool,CheckBox> check=(page,text,y,value)=>{
                 var c=new CheckBox{Text=text,Checked=value};c.SetBounds(Px(20),Px(y),Px(455),Px(31));page.Controls.Add(c);return c;
             };
-            var fast=check(general,"大文件自动使用轻量源码模式",217,opt.fast);
-            var literal=check(general,"保留格式符，不折叠图片和表格",260,opt.literal);
+            var fast=check(general,"大文件自动使用轻量源码模式",200,opt.fast);
+            var literal=check(general,"保留格式符，不折叠图片和表格",241,opt.literal);
+            var clipboardImage=check(general,"导出图片时仅复制到剪贴板，不弹出保存窗口",282,opt.clipboardImage);
             LabelAt(friends,self==null?"尚未登录":self.nick+"   ·   PineNote ID "+self.id,20,62,450,true);
             var remember=check(friends,"在此设备自动登录",105,opt.remember);
             var alerts=check(friends,"在导航栏显示申请和消息红点",153,opt.alerts);
@@ -158,8 +233,8 @@ partial class Pine {
             LabelAt(network,self==null?"地址留空使用本机，共享地址需以 /pine 结尾。":"请先退出账号，再切换服务器。",20,260,454);
             LabelAt(network,"使用可信公共 HTTPS 证书时，指纹可留空。",20,292,454);
             select(0);
-            ActionButton(form,"取消",421,358,96,()=>form.Close());
-            ActionButton(form,"保存设置",529,358,111,()=>{
+            ActionButton(body,"取消",421,358,96,()=>form.Close());
+            ActionButton(body,"保存设置",529,358,111,()=>{
 
                 string[] keys=Array.ConvertAll(combos,c=>c.Text);
                 if(new System.Collections.Generic.HashSet<string>(keys).Count!=6||Array.IndexOf(keys,"")>=0){MessageBox.Show("快捷键不能重复或为空");return;}
@@ -168,10 +243,9 @@ partial class Pine {
                 if(address!=""&&(!Uri.TryCreate(address,UriKind.Absolute,out url)||url.Scheme!="https"||url.UserInfo!=""||url.AbsolutePath!="/pine")){
                     MessageBox.Show("请填写 https://主机:18765/pine 或留空");return;}
                 if(finger!=""&&!System.Text.RegularExpressions.Regex.IsMatch(finger,"^[A-F0-9]{64}$")){MessageBox.Show("指纹应为 64 位十六进制");return;}
-                var next=new Options{literal=literal.Checked,remember=remember.Checked,margin=(int)margin.Value,fast=fast.Checked,alerts=alerts.Checked,presence=presence.Checked,address=address,pin=finger,keys=keys};
+                var next=new Options{clipboardImage=clipboardImage.Checked,literal=literal.Checked,remember=remember.Checked,margin=(int)margin.Value,fast=fast.Checked,alerts=alerts.Checked,presence=presence.Checked,address=address,pin=finger,keys=keys};
                 try{
-                    Directory.CreateDirectory(Path.GetDirectoryName(Config("preferences.json")));
-                    File.WriteAllText(Config("preferences.json"),new JavaScriptSerializer().Serialize(next));
+                    WriteOptions(next);
                     File.WriteAllText(pref,names[colors.SelectedIndex]);
                 }catch(IOException){MessageBox.Show("无法保存设置");return;}
                 if(endpoint!=address||opt.pin!=finger)token=null;

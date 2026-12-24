@@ -27,6 +27,29 @@ function pulse(v,now){
 }
 const get=(sql,...p)=>db.prepare(sql).get(...p)
 const run=(sql,...p)=>db.prepare(sql).run(...p)
+// 每个客户端登录期只保存累计输入量，重试相同进度不会重复加分。
+db.exec("CREATE TABLE IF NOT EXISTS typing_runs(uid INTEGER NOT NULL REFERENCES users(id),run_id TEXT NOT NULL,typed INTEGER NOT NULL,PRIMARY KEY(uid,run_id))")
+// 成就与业务写入同事务生效。解除好友不撤销已获得的成就。
+db.exec(`CREATE TABLE IF NOT EXISTS social_awards(uid INTEGER PRIMARY KEY REFERENCES users(id),flags INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS award_friend AFTER UPDATE OF accepted ON links WHEN NEW.accepted=1 BEGIN
+ INSERT OR IGNORE INTO social_awards VALUES(NEW.sender,1);
+ INSERT OR IGNORE INTO social_awards VALUES(NEW.target,1);
+END;
+CREATE TRIGGER IF NOT EXISTS award_chat AFTER INSERT ON chat BEGIN
+ INSERT INTO social_awards VALUES(NEW.sender,3) ON CONFLICT(uid) DO UPDATE SET flags=3 WHERE flags<>3;
+END;`)
+if(!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='social_backfill_done'")){
+ db.exec(`BEGIN IMMEDIATE;
+ INSERT OR IGNORE INTO social_awards SELECT sender,1 FROM links WHERE accepted=1 UNION SELECT target,1 FROM links WHERE accepted=1;
+ INSERT OR IGNORE INTO social_awards SELECT DISTINCT target,1 FROM chat;
+ INSERT OR REPLACE INTO social_awards SELECT DISTINCT sender,3 FROM chat;
+ CREATE TABLE IF NOT EXISTS social_backfill_done(done INTEGER);
+ COMMIT;`)
+}
+const awards=uid=>get('SELECT flags FROM social_awards WHERE uid=?',uid)?.flags||0
+const experience=uid=>get('SELECT COALESCE(SUM(typed),0) AS xp FROM typing_runs WHERE uid=?',uid).xp
+// 与客户端保持一致，仅在好友关系确认后投影等级，不返回累计输入量。
+const friendLevelSql=uid=>"(SELECT min(9999,1+COALESCE(SUM(typed),0)/1000) FROM typing_runs WHERE uid="+uid+")"
 const publicFields='id+100000 AS id,nick,bio'
 function check(ok,message){if(!ok)throw new Error(message,{cause:'input'})}
 function clean(s,max,empty=false){
@@ -60,27 +83,34 @@ function execute(q){
   run("DELETE FROM tickets WHERE expires<?",now)
   run("INSERT INTO tickets VALUES(?,?,?)",sid,u.id,now+30*86400000)
   if(q.visible!==false)pulse({id:u.id,sid},now)
-  return {token,me:get('SELECT '+publicFields+',login FROM users WHERE id=?',u.id)}
+  return {token,awards:awards(u.id),xp:experience(u.id),me:get('SELECT '+publicFields+',login FROM users WHERE id=?',u.id)}
  }
  const sid=digest(q.token||'')
  const me=get("SELECT id FROM tickets WHERE sid=? AND expires>?",sid,now)?.id
  if(!me)return {expired:true,error:'请重新登录'}
  if(op==='logout'){run("DELETE FROM presence WHERE sid=?",sid);run("DELETE FROM tickets WHERE sid=?",sid);return {}}
  if(q.visible===false)run('DELETE FROM presence WHERE sid=?',sid);else pulse({sid,id:me},now)
+ if(op==='typing'){
+  check(typeof q.runId==='string'&&/^[a-f0-9]{32}$/.test(q.runId),'无效写作记录')
+  check(Number.isSafeInteger(q.typed)&&q.typed>0&&q.typed<=2147483647,'无效输入数量')
+  run('INSERT INTO typing_runs VALUES(?,?,?) ON CONFLICT(uid,run_id) DO UPDATE SET typed=max(typed,excluded.typed)',me,q.runId,q.typed)
+  return {xp:experience(me)}
+ }
  if(op==='profile'||op==='update'){
   if(op==='update')run('UPDATE users SET nick=?,bio=? WHERE id=?',clean(q.nick,20),clean(q.bio,100,true),me)
-  return {me:get('SELECT '+publicFields+',login FROM users WHERE id=?',me)}
+  return {awards:awards(me),xp:experience(me),me:get('SELECT '+publicFields+',login FROM users WHERE id=?',me)}
  }
  if(op==='search'||op==='list'){
   const search=op==='search'
   const term=search?clean(q.term,32):''
   const sql=`SELECT u.id+100000 AS id,u.nick,u.bio, CASE WHEN l.accepted=1 AND EXISTS(SELECT 1 FROM presence WHERE uid=u.id AND seen>unixepoch()*1000-90000) THEN 1 ELSE 0 END AS online,
+    CASE WHEN l.accepted=1 THEN ${friendLevelSql('u.id')} ELSE 0 END AS level,
     CASE WHEN l.accepted=1 THEN (SELECT count(*) FROM chat WHERE sender=u.id AND target=? AND seq>coalesce((SELECT lastseq FROM seenchat WHERE reader=? AND peer=u.id),0)) ELSE 0 END AS unread,
     CASE WHEN l.accepted=1 THEN 'friend' WHEN l.sender=u.id THEN 'in'
     WHEN l.target=u.id THEN 'out' ELSE 'none' END AS state
     FROM users u LEFT JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id)
     WHERE u.id<>? AND `+(search?'(instr(lower(u.nick),lower(?))>0 OR CAST(u.id+100000 AS TEXT)=?)':'l.sender IS NOT NULL')+' ORDER BY u.id DESC'+(search?' LIMIT 50':'')
-  return {people:db.prepare(sql).all(me,me,me,me,me,...(search?[term,term]:[]))}
+  return {awards:awards(me),people:db.prepare(sql).all(me,me,me,me,me,...(search?[term,term]:[]))}
  }
  const other=q.id-100000
  check(Number.isSafeInteger(other)&&other!==me&&get('SELECT id FROM users WHERE id=?',other),'无法操作该用户')
@@ -93,8 +123,9 @@ function execute(q){
   if(Number.isSafeInteger(q.after)&&q.after>0&&get("SELECT 1 FROM chat WHERE seq=? AND ((sender=? AND target=?) OR (sender=? AND target=?))",q.after,...args)){
    run("INSERT INTO seenchat VALUES(?,?,?) ON CONFLICT(reader,peer) DO UPDATE SET lastseq=max(lastseq,excluded.lastseq)",me,other,q.after)
   }
-  if(q.after>0)return {messages:db.prepare(sql+" AND seq>? ORDER BY seq LIMIT 100").all(...args,q.after)}
-  return {messages:db.prepare(sql+" ORDER BY seq DESC LIMIT 100").all(...args).reverse()}
+  const level=get('SELECT '+friendLevelSql('?')+' AS level',other).level
+  if(q.after>0)return {awards:awards(me),level,messages:db.prepare(sql+" AND seq>? ORDER BY seq LIMIT 100").all(...args,q.after)}
+  return {awards:awards(me),level,messages:db.prepare(sql+" ORDER BY seq DESC LIMIT 100").all(...args).reverse()}
  }
  let result
  switch(op){
@@ -106,7 +137,7 @@ function execute(q){
   default:check(false,'未知操作')
  }
  check(result.changes,'关系已变化，请刷新列表')
- return {}
+ return {awards:awards(me)}
 }
 function reply(line){
  try{return JSON.stringify(execute(JSON.parse(line)))}

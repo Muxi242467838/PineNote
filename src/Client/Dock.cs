@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows.Forms;
 using System.Drawing;
 using System.IO;
@@ -7,7 +7,7 @@ using System.Collections.Generic;
 
 partial class Pine {
     Panel dock=new Panel(), contacts=new Panel();
-    ListBox cards=new ListBox();
+    OutlineView cards=new OutlineView();
     TextBox filterBox=new TextBox();
     Label headline=new Label(),hint=new Label();
     ToolStripLabel avatar=new ToolStripLabel();
@@ -55,7 +55,7 @@ partial class Pine {
         filterBox.SetBounds(Px(39),Px(54),Px(156),Px(26));
         filterBox.Font=nav;filterBox.BorderStyle=BorderStyle.None;
         contacts.Paint+=(s,e)=>{
-            Round(e.Graphics,new Rectangle(Px(13),Px(47),Px(194),Px(33)),Px(10),paper);
+            Round(e.Graphics,new Rectangle(Px(13),Px(47),contacts.Width-Px(27),Px(33)),Px(10),paper);
             using(var pen=new Pen(accent,Px(2))){
                 e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 e.Graphics.DrawEllipse(pen,Px(22),Px(57),Px(9),Px(9));
@@ -66,8 +66,8 @@ partial class Pine {
         filterBox.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&sectionMode>=2){e.SuppressKeyPress=true;Manage(3);}};
         contacts.Controls.Add(filterBox);
         hint.SetBounds(Px(14),Px(79),Px(195),Px(28));hint.Font=new Font("Microsoft YaHei UI",9);contacts.Controls.Add(hint);
-        cards.BorderStyle=BorderStyle.None;cards.DrawMode=DrawMode.OwnerDrawFixed;cards.IntegralHeight=false;
-        cards.ItemHeight=Px(54);cards.Cursor=Paper.SystemHand;cards.DrawItem+=PaintCard;
+        cards.host=this;
+        cards.ItemHeight=Px(54);cards.Cursor=Paper.SystemHand;
         cards.MouseClick+=(s,e)=>{if(cards.IndexFromPoint(e.Location)>=0)OpenCard();};
         cards.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter)OpenCard();};
         contacts.Controls.Add(cards);
@@ -79,12 +79,18 @@ partial class Pine {
             }else Manage(sectionMode==2?3:2);
         },true);
         var requests=ActionButton(contacts,"好友申请",14,0,193,()=>Manage(2));
-        contacts.Resize+=delegate{
+        Action resizeCards=()=>{
+            refresh.Left=contacts.Width-Px(57);
+            headline.Width=Math.Max(1,refresh.Left-headline.Left);
+            filterBox.Width=Math.Max(1,contacts.Width-Px(65));
+            hint.Width=add.Width=requests.Width=Math.Max(1,contacts.Width-Px(28));
+            contacts.Invalidate();
             requests.Top=contacts.Height-Px(84);
-            cards.SetBounds(Px(7),Px(106),contacts.Width-Px(14),Math.Max(1,contacts.Height-Px(198)));
+            cards.SetBounds(Px(7),Px(106),Math.Max(1,contacts.Width-Px(7)),Math.Max(1,contacts.Height-Px(sectionMode==1?162:198)));
             add.Top=contacts.Height-Px(46);
         };
-        contacts.VisibleChanged+=delegate{requests.Visible=sectionMode==2;add.Visible=sectionMode!=3;add.Text=sectionMode==1?"选择文件夹":"＋ 添加好友";};
+        contacts.Resize+=delegate{resizeCards();};
+        contacts.VisibleChanged+=delegate{resizeCards();requests.Visible=sectionMode==2;add.Visible=sectionMode!=3;add.Text=sectionMode==1?"选择文件夹":"＋ 添加好友";};
         avatar.Overflow=ToolStripItemOverflow.Never;avatar.Alignment=ToolStripItemAlignment.Right;avatar.IsLink=false;avatar.AutoToolTip=false;
         avatar.ToolTipText="个人中心";avatar.Padding=new Padding(Px(9),0,Px(9),0);
         avatar.Click+=delegate{Manage(0);};bar.Items.Add(avatar);
@@ -110,7 +116,7 @@ partial class Pine {
         if(i>=2&&self==null){Manage(0);if(self==null)return;}
         bool show=!side.Visible||sectionMode!=i;
         sectionMode=i;contacts.Visible=false;
-        side.Width=Px(i==0?205:221);side.Visible=show;
+        side.Visible=show;
         outline.Visible=caption.Visible=i==0;
         contacts.Visible=i!=0;toggleSide.Checked=show&&i==0;
         filterBox.Clear();dock.Invalidate(true);
@@ -145,7 +151,7 @@ partial class Pine {
     void RenderCards(){
         if(sectionMode==0||!contacts.Visible)return;
         string key=filterBox.Text.Trim();
-        cards.BeginUpdate();cards.Items.Clear();
+        cards.ResetList();
         try{
             if(sectionMode==1){
                 hint.Text=folder==""?"请先选择笔记目录":"筛选当前目录中的笔记";
@@ -160,7 +166,7 @@ partial class Pine {
             }
             headline.Text=menuNames[sectionMode]+"  "+cards.Items.Count;
         }catch(Exception){hint.Text="目录不可用，请重新选择";}
-        finally{cards.EndUpdate();}
+        finally{cards.ScrollTo(0);}
     }
     void PaintCard(object sender,DrawItemEventArgs e){
         if(e.Index<0||e.Index>=cards.Items.Count)return;
@@ -174,7 +180,14 @@ partial class Pine {
             e.Graphics.FillEllipse(brush,Px(10),r.Top+Px(21),Px(10),Px(10));
         var rect=new Rectangle(Px(30),r.Top+Px(4),r.Width-Px(34),Px(24));
         var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
+        int fullWidth=rect.Width;
+        if(HasLevel(u)){
+            int width=BadgeWidth(u.level);
+            DrawFriendLevel(e.Graphics,u.level,new Rectangle(rect.Right-width-Px(6),r.Top+Px(7),width,Px(18)));
+            rect.Width=Math.Max(0,fullWidth-width-Px(12));
+        }
         TextRenderer.DrawText(e.Graphics,name,navBold,rect,ink,flags);
+        rect.Width=fullWidth;
         rect.Y+=Px(21);TextRenderer.DrawText(e.Graphics,detail,nav,rect,accent,flags);
     }
     void OpenCard(){
@@ -184,6 +197,6 @@ partial class Pine {
         if(u==null)return;
         if(sectionMode==3){Conversation(u);RefreshContacts();return;}
         if(u.state!="friend"){Manage(2);return;}
-        MessageBox.Show(this,u.nick+"   ·   "+u.id+"\n\n"+(u.bio==""?"暂无签名":u.bio),"好友资料");
+        MessageBox.Show(this,u.nick+(HasLevel(u)?"   Lv."+u.level:"")+"   ·   "+u.id+"\n\n"+(u.bio==""?"暂无签名":u.bio),"好友资料");
     }
 }
