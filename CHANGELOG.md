@@ -1,3 +1,14 @@
+# PineNote Qt 预览版 · 2026-12-27
+
+[下载与校验](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.27) · [功能短片](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [源码和构建方法](PineNoteQt/BUILD.md)
+
+- 新增 C++17 / Qt 6.9.1 静态客户端，Windows x64 单文件运行。普通 Markdown 文件离线读写，保留稳定版下载入口。
+- 无边框主窗口、贴边滚动条、像素工具栏与格式选中状态。七套配色可预览，六级标题、正文、代码字号和行距可调整。
+- 支持增量大纲、异步读取、代码块语言与分色、图片和表格。长图支持保存和仅复制，另可导出 A4 PDF 和可编辑 DOCX。
+- 支持本机账号、同网发现、好友申请与聊天、等级和 14 项成就。旧版共享服务、好友与聊天历史暂未接入 Qt 版。
+- WinForms 源码同时改进中文组字期间的重绘，分离状态栏与经验条刷新，并补充回归测试。已有 v1.1.1 下载文件保持原样。
+
+
 # PineNote v1.1.1
 
 - 普通正文与大文件源码支持局部排版，加快表格、图片和代码混排的打开速度。
