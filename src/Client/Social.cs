@@ -42,7 +42,7 @@ partial class Pine {
         account.Text="登录 / 注册";
         account.Cursor=Paper.SystemHand;
         account.Click+=delegate{Manage(0);};
-        status.Controls.Add(account);
+        statusBar.Controls.Add(account);
         FormClosed+=delegate{StopWorker();http.Dispose();};
     }
     void StopWorker(){
@@ -288,6 +288,16 @@ partial class Pine {
         Call("register",a);int first=self.id;
         Show();Application.DoEvents();
         SetDoc("","");box.Focus();
+        if(levelEntry.Parent==status||levelEntry.Bounds.IntersectsWith(status.Bounds)&&levelEntry.Visible)
+            throw new Exception("status overlap");
+        int invalidations=0;
+        InvalidateEventHandler countPaint=(sender,args)=>invalidations++;
+        levelEntry.Invalidated+=countPaint;
+        status.Text="测试字数刷新";
+        status.Refresh();
+        levelEntry.Invalidated-=countPaint;
+        if(invalidations!=0)throw new Exception("status repainted level");
+        Console.WriteLine("LEVEL PAINT ISOLATION PASS");
         box.SelectedText="批量插入不计分";
         CaptionMessage(box.Handle,0x102,(IntPtr)32,IntPtr.Zero);
         if(xp!=0)throw new Exception("non-typing input");

@@ -30,10 +30,19 @@ class Paper : RichTextBox {
     public bool composing;
     public Action<int> typed;
     bool readingInput;
+    public bool ProcessingInput{get{return composing||readingInput;}}
     [DllImport("imm32.dll")] static extern IntPtr ImmGetContext(IntPtr window);
     [DllImport("imm32.dll")] static extern bool ImmReleaseContext(IntPtr window,IntPtr context);
     [DllImport("imm32.dll")] static extern int ImmGetCompositionStringW(IntPtr context,int kind,byte[] data,int length);
     // 只读取输入法最终提交串，候选拼音不计入经验。
+#if TEST
+    public bool HasInputContext(){
+        var context=ImmGetContext(Handle);
+        if(context==IntPtr.Zero)return false;
+        ImmReleaseContext(Handle,context);
+        return true;
+    }
+#endif
     string CommittedText(){
         var context=ImmGetContext(Handle);
         if(context==IntPtr.Zero)return "";
@@ -66,7 +75,13 @@ class Paper : RichTextBox {
             if(m.Msg==0x20){m.Result=(IntPtr)1;return;}
         }
         if(m.Msg==0x10D) composing=true;
-        if(m.Msg==0x10E) composing=false;
+        if(m.Msg==0x10E){
+            // 先交给原生编辑器结束组字，再允许排版读写选区。
+            try{base.WndProc(ref m);}finally{composing=false;}
+            return;
+        }
+        if(m.Msg==0x10F&&(m.LParam.ToInt64()&8)!=0)composing=true;
+        if(m.Msg==0x8)composing=false;
         if(m.Msg==0x201){
             taskDown=toggle!=null && toggle(new Point(m.LParam.ToInt32()));
             if(taskDown)return;
@@ -79,10 +94,11 @@ class Paper : RichTextBox {
             int count=0;
             foreach(char ch in value)
                 if(!char.IsControl(ch)&&!char.IsWhiteSpace(ch)&&!char.IsHighSurrogate(ch))count++;
-            int before=SelectionStart;
+            bool ime=result||m.Msg==0x286;
+            int before=ime?0:SelectionStart;
             readingInput=true;
             try{base.WndProc(ref m);}finally{readingInput=false;}
-            if(count>0&&(result||SelectionStart>before))typed(count);
+            if(count>0&&(ime||SelectionStart>before))typed(count);
             return;
         }
         base.WndProc(ref m);
@@ -133,7 +149,10 @@ partial class Pine : Form {
     }
     Paper box=new Paper();
     ToolStrip bar=new ToolStrip();
+    // 字数仅在右侧标签重绘，左侧账号和经验条与标签互为兄弟控件。
+    readonly Panel statusBar=new Panel();
     Label status=new Label();
+    bool mediaResizePending;
     Timer timer=new Timer{Interval=160};
     OutlineView outline=new OutlineView();
     List<int> places=new List<int>();
@@ -226,9 +245,12 @@ partial class Pine : Form {
                     if(rows[j][i]!='.')g.FillRectangle(rows[j][i]=='#'?dark:light,x+i*unit,y+j*unit,unit,unit);
         }
     }
-    void DrawTasks(Graphics g){
-        if(plain||painting||tasks.Count==0)return;
-        int edge=Px(1);
+    // 只缓存当前视口的绘制坐标。组字时查询 RichEdit 的选区和行号会导致输入法提前提交。
+    bool ReuseLayout{get{return box.composing||timer.Enabled;}}
+    struct TaskPaint {public Point task;public Rectangle bounds;}
+    readonly List<TaskPaint> visibleTasks=new List<TaskPaint>();
+    void MeasureTasks(){
+        visibleTasks.Clear();
         int top=box.GetCharIndexFromPosition(Point.Empty)-32;
         int lo=0,hi=tasks.Count;
         while(lo<hi){
@@ -239,6 +261,16 @@ partial class Pine : Form {
             Point t=tasks[j];
             var r=TaskRect(t.X);if(r.Top>box.Height)break;
             if(!r.IntersectsWith(box.ClientRectangle))continue;
+            visibleTasks.Add(new TaskPaint{task=t,bounds=r});
+        }
+    }
+    void DrawTasks(Graphics g){
+        if(plain||painting||tasks.Count==0)return;
+        if(!ReuseLayout)MeasureTasks();
+        int edge=Px(1);
+        foreach(var item in visibleTasks){
+            Point t=item.task;
+            var r=item.bounds;
             string label;
             if(taskLabels.TryGetValue(t.X,out label)){
                 Rectangle area=new Rectangle(0,r.Y-Px(3),r.X-Px(4),r.Height+Px(6));
@@ -575,8 +607,10 @@ partial class Pine : Form {
                 }
             }finally{bar.ResumeLayout();}
         };
-        ReadOptions();InitAccount();status.Dock=DockStyle.Bottom;
-        status.Height=Px(35);
+        ReadOptions();InitAccount();statusBar.Dock=DockStyle.Bottom;
+        statusBar.Controls.Add(status);
+        statusBar.Height=Px(35);
+        LayoutStatus();
         status.TextAlign=ContentAlignment.MiddleRight;
         status.Padding=new Padding(0,0,24,0);
         side.Dock=DockStyle.Left;side.Width=Px(221); // 四个侧栏共用文档大纲的固定宽度。
@@ -604,19 +638,24 @@ partial class Pine : Form {
         box.Font=normal;
         box.BorderStyle=BorderStyle.None;
         box.DetectUrls=false;
+        // 中文键盘下启用原生半角拼音上下文，之后由用户自行切换中英文。
+        if(InputLanguage.CurrentInputLanguage.Culture.TwoLetterISOLanguageName=="zh")
+            box.ImeMode=ImeMode.OnHalf;
         box.AcceptsTab=true;
         box.HideSelection=false;
         box.MaxLength=int.MaxValue;
         page.Controls.Add(box);SetupMedia(page);
         SetupLanguageInput();
-        Controls.Add(page);Controls.Add(side);Controls.Add(dock);Controls.Add(status);Controls.Add(bar);
-        box.TextChanged+=delegate{if(!painting){if(!quick)UpdateState(null,true);timer.Stop();timer.Start();}};
+        Controls.Add(page);Controls.Add(side);Controls.Add(dock);Controls.Add(statusBar);Controls.Add(bar);
+        box.TextChanged+=delegate{if(!painting){timer.Stop();timer.Start();}};
         timer.Tick+=delegate{
             if(box.composing)return;
             timer.Stop();
             string value=box.Text;
             Record(value);
-            if(!TryBodyEdit(value))FormatDoc(value);
+            if(value==renderedText&&!mediaResizePending){box.Invalidate(false);return;}
+            bool resize=mediaResizePending;mediaResizePending=false;
+            if(resize||!TryBodyEdit(value))FormatDoc(value);
         };
         FormClosing+=CloseWithGrowth;
         InitGrowth();
@@ -649,7 +688,7 @@ partial class Pine : Form {
         themes.Text="主题 · "+names[palette];
         for(int j=0;j<names.Length;j++)((ToolStripMenuItem)themes.DropDownItems[j]).Checked=j==palette;
         box.BackColor=box.Parent.BackColor=scrollMask.BackColor=paper;
-        bar.BackColor=paper;caption.ForeColor=accent;side.BackColor=status.BackColor=outline.BackColor=tint;
+        bar.BackColor=paper;caption.ForeColor=accent;side.BackColor=statusBar.BackColor=status.BackColor=outline.BackColor=tint;
         account.ForeColor=accent;account.BackColor=tint;account.FlatAppearance.MouseOverBackColor=Wash(16);bar.ForeColor=status.ForeColor=outline.ForeColor=ink;
         foreach(ToolStripItem item in bar.Items)item.ForeColor=ink;themes.ForeColor=toggleSide.ForeColor=accent;DockColors();bar.Invalidate();
         FormatDoc();
@@ -820,50 +859,70 @@ partial class Pine : Form {
         }
         return lo;
     }
-    void DrawBlocks(Graphics g){
-        if(plain||painting||timer.Enabled||blocks.Count==0)return;
+    struct CodePaint {
+        public Point left;
+        public int height,right;
+        public bool full,first,last,editing;
+        public string label;
+    }
+    readonly List<CodePaint> visibleCode=new List<CodePaint>();
+    void MeasureCode(){
+        visibleCode.Clear();
         int first=box.GetCharIndexFromPosition(Point.Empty);
         int lo=FirstBlockAt(first);
-        int width=box.ClientSize.Width;
         int selection=box.SelectionStart,length=box.SelectionLength;
-        using(var fill=new SolidBrush(shadeColor)){
-            for(int k=lo;k<blocks.Count;k++){
-                var b=blocks[k];
-                int start=Math.Max(first,b.start);
-                int line=box.GetLineFromCharIndex(start);
-                int at=box.GetFirstCharIndexFromLine(line);
-                if(at<0)break;
-                Point p=PositionOf(at);
-                bool mask=b.id>=0&&group!=b.id&&(length==0||selection>b.end||selection+length<=b.start);
-                while(at>=0&&at<=b.end){
-                    if(p.Y>=box.ClientSize.Height)return;
-                    int next=box.GetFirstCharIndexFromLine(++line);
-                    Point q=next<0?new Point(0,p.Y+mono.Height):PositionOf(next);
-                    int height=Math.Max(1,q.Y-p.Y);
-                    int last=next<0?renderedText.Length:next-1;
-                    bool marker=at==b.start||at==b.close;
-                    // 光标在代码正文时仍显示标签，编辑首行或选中围栏时显示原文。
-                    bool tab=at==b.start&&b.id>=0&&b.label.Length>0&&height>Px(10)&&
-                        (next<0||next>b.headerEnd)&&
-                        (length==0?(!active||selection<b.start||selection>b.headerEnd):
-                            (selection>b.headerEnd||selection+length<=b.start));
-                    if(tab||(mask&&marker)||last==at&&last<renderedText.Length&&renderedText[last]=='\n'){
-                        g.FillRectangle(fill,0,p.Y,width,height);
-                    }else{
-                        // 保留原生文字、选区和插入光标，补齐行首边距与行尾空白。
-                        if(p.X>0)g.FillRectangle(fill,0,p.Y,p.X,height);
-                        int x=PositionOf(last).X;
-                        if(next>=0&&renderedText[last]!='\n'){
-                            int advance=last>at?x-PositionOf(last-1).X:0;
-                            x+=Math.Max(1,advance);
-                        }
-                        if(x>=0&&x<width)g.FillRectangle(fill,x,p.Y,width-x,height);
-                    }
-                    if(tab)DrawLanguageTab(g,b.label,p.Y,width,height);
-                    else if(at==b.start)BlockCorners(g,p.Y,width,height,true);
-                    if(next<0||next>b.end)BlockCorners(g,p.Y,width,height,false);
-                    at=next;p=q;
+        for(int k=lo;k<blocks.Count;k++){
+            var b=blocks[k];
+            int start=Math.Max(first,b.start);
+            int line=box.GetLineFromCharIndex(start);
+            int at=box.GetFirstCharIndexFromLine(line);
+            if(at<0)break;
+            Point p=PositionOf(at);
+            bool mask=b.id>=0&&group!=b.id&&(length==0||selection>b.end||selection+length<=b.start);
+            while(at>=0&&at<=b.end){
+                if(p.Y>=box.ClientSize.Height)return;
+                int next=box.GetFirstCharIndexFromLine(++line);
+                Point q=next<0?new Point(0,p.Y+mono.Height):PositionOf(next);
+                int height=Math.Max(1,q.Y-p.Y);
+                int last=next<0?renderedText.Length:next-1;
+                bool marker=at==b.start||at==b.close;
+                // 光标在代码正文时仍显示标签，编辑首行或选中围栏时显示原文。
+                bool tab=at==b.start&&b.id>=0&&b.label.Length>0&&height>Px(10)&&
+                    (next<0||next>b.headerEnd)&&
+                    (length==0?(!active||selection<b.start||selection>b.headerEnd):
+                        (selection>b.headerEnd||selection+length<=b.start));
+                bool full=tab||(mask&&marker)||last==at&&last<renderedText.Length&&renderedText[last]=='\n';
+                int x=full?0:PositionOf(last).X;
+                if(!full&&next>=0&&last<renderedText.Length&&renderedText[last]!='\n'){
+                    int advance=last>at?x-PositionOf(last-1).X:0;
+                    x+=Math.Max(1,advance);
                 }
+                visibleCode.Add(new CodePaint{
+                    left=p,height=height,right=x,full=full,first=at==b.start,last=next<0||next>b.end,
+                    editing=active&&selection>=at&&selection<=last,label=tab?b.label:null
+                });
+                at=next;p=q;
+            }
+        }
+    }
+    void DrawBlocks(Graphics g){
+        if(plain||painting||blocks.Count==0)return;
+        bool reuse=ReuseLayout;
+        if(!reuse)MeasureCode();
+        int width=box.ClientSize.Width;
+        using(var fill=new SolidBrush(shadeColor)){
+            foreach(var row in visibleCode){
+                Point p=row.left;
+                int height=row.height,x=row.right;
+                // 输入中的行尾交给原生控件，避免旧的行宽遮住新字符及候选串。
+                if(row.full&&!(reuse&&row.editing))g.FillRectangle(fill,0,p.Y,width,height);
+                else{
+                    if(p.X>0)g.FillRectangle(fill,0,p.Y,p.X,height);
+                    if(!(reuse&&row.editing)&&x>=0&&x<width)g.FillRectangle(fill,x,p.Y,width-x,height);
+                }
+                if(row.label!=null)DrawLanguageTab(g,row.label,p.Y,width,height);
+                else if(row.first)BlockCorners(g,p.Y,width,height,true);
+                if(row.last)BlockCorners(g,p.Y,width,height,false);
             }
         }
     }
@@ -961,7 +1020,7 @@ partial class Pine : Form {
     bool TryBodyEdit(string text){
         string old=renderedText;
         if(painting||box.composing||text==old)return false;
-        int pos=box.SelectionStart,len=box.SelectionLength;
+        int pos=box.SelectionStart;
         EditSpan edit=EditSpan.Locate(old,text,pos);
         int start=edit.start==0?0:text.LastIndexOf('\n',edit.start-1)+1;
         int end=text.IndexOf('\n',edit.newEnd);
@@ -978,21 +1037,12 @@ partial class Pine : Form {
             if(!SimpleBody(text.Substring(start,end-start))||
                !SimpleBody(old.Substring(start,previous-start)))return false;
         }
-        Point scroll=ScrollPosition();
-        painting=true;
-        SendMessage(box.Handle,11,IntPtr.Zero,ref scroll);
-        try{
-            if(plain)Style(edit.start,edit.newEnd-edit.start,ink,mono);
-            else Style(start,end-start,ink,normal);
-            ShiftBodyOffsets(previous,text.Length-old.Length);
-            renderedText=text;
-        }finally{
-            box.Select(pos,len);
-            box.ClearUndo();
-            SendMessage(box.Handle,0x4de,IntPtr.Zero,ref scroll);
-            SendMessage(box.Handle,11,(IntPtr)1,ref scroll);
-            painting=false;box.Invalidate();
-        }
+        // 正文沿用已有的插入样式，不能在每次输入后选中整段或关闭重绘。
+        ShiftBodyOffsets(previous,text.Length-old.Length);
+        renderedText=text;
+        box.ClearUndo();
+        if(rows.Count>0||tasks.Count>0||blocks.Count>0)box.Invalidate(false);
+        rail.Invalidate();
         UpdateState(text);Follow();
         return true;
     }
@@ -1006,6 +1056,7 @@ partial class Pine : Form {
         try{
             outline.ResetList();places.Clear();tasks.Clear();taskLabels.Clear();
             string text=snapshot??box.Text;
+            visibleCode.Clear();visibleTasks.Clear();visibleCells.Clear();
             blocks.Clear();renderedText=text;
             hiddenRuns.Clear();
             marks.Clear();ranges.Clear();group=-1;caret=a;
@@ -1159,8 +1210,12 @@ partial class Pine : Form {
         box.Select(a+left.Length,n);
         box.Focus();
     }
-    void UpdateState(string snapshot=null,bool editing=false){
-        bool dirty=(editing&&box.TextLength!=baseline.Length)||(snapshot??box.Text)!=baseline;
+    void LayoutStatus(){
+        int left=account.Width+(writingRun!=null&&statusBar.Width>=Px(760)?levelEntry.Width:0);
+        status.SetBounds(left,0,Math.Max(0,statusBar.Width-left),statusBar.Height);
+    }
+    void UpdateState(string snapshot=null){
+        bool dirty=(snapshot??box.Text)!=baseline;
         Text=(dirty?"● ":"")+(path==""?"未命名.md":Path.GetFileName(path))+"  —  PineNote";
         status.Text=(dirty?"未保存":path==""?"本地编辑":"已保存") +"      "+(quick?"轻量源码":plain?"源码":"Markdown")+"      "+box.TextLength+" 字符      UTF-8";
     }
@@ -1235,6 +1290,7 @@ partial class Pine : Form {
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys key){
         const Keys C=Keys.Control;
+        if(box.Focused&&box.ProcessingInput)return base.ProcessCmdKey(ref msg,key);
         if(languageInput.Focused){
             if(key==Keys.Escape||key==Keys.Enter||key==(C|Keys.S)){
                 FinishLanguage(key!=Keys.Escape);

@@ -46,7 +46,7 @@ partial class Pine {
     // 保留标准按钮的键盘和无障碍行为，避免系统灰色按钮底图覆盖状态栏。
     sealed class LevelButton:System.Windows.Forms.Button{
         public Action<Graphics> draw;
-        public LevelButton(){DoubleBuffered=true;}
+        public LevelButton(){DoubleBuffered=true;SetStyle(ControlStyles.Opaque,true);TabStop=true;}
         protected override void OnPaint(PaintEventArgs e){
             if(draw!=null)draw(e.Graphics);
             if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,ClientRectangle);
@@ -113,9 +113,16 @@ partial class Pine {
         RefreshLevel();
     }
     void RefreshLevel(){
-        levelEntry.Visible=writingRun!=null&&status.Width>=Px(760);
-        levelEntry.Text="Lv."+Level+"  "+(Level==MaxLevel?"满级":LevelProgress+"/"+LevelSize)+(failedGrowth?" !":"");
+        levelEntry.Visible=writingRun!=null&&statusBar.Width>=Px(760);
+        LayoutStatus();
+        levelEntry.AccessibleDescription="Lv."+Level+"  "+(Level==MaxLevel?"满级":LevelProgress+"/"+LevelSize)+(failedGrowth?" !":"");
         levelEntry.Invalidate();
+    }
+    void ShowTypingAwards(long before){
+        if(Level>Math.Min(MaxLevel,1+before/LevelSize))Celebrate(Level);
+        for(int i=0;i<goals.Length;i++){
+            if(before<goals[i]&&xp>=goals[i])Celebrate(Level,i);
+        }
     }
     void InitGrowth(){
         levelEntry.FlatStyle=FlatStyle.Flat;
@@ -160,22 +167,35 @@ partial class Pine {
                 }
             }
         };
-        status.Controls.Add(levelEntry);
-        status.Resize+=delegate{RefreshLevel();};
+        statusBar.Controls.Add(levelEntry);
+        statusBar.Resize+=delegate{RefreshLevel();};
         RefreshLevel();
+        // 经验立即累计，绘制合并到输入消息之外，候选词未提交时保持焦点。
+        long pendingStart=-1;
+        string pendingRun=null;
+        var levelPaint=new Timer{Interval=100};
+        levelPaint.Tick+=delegate{
+            if(box.composing)return;
+            levelPaint.Stop();
+            RefreshLevel();
+            if(pendingStart>=0&&pendingRun==writingRun){
+                long before=pendingStart;
+                pendingStart=-1;
+                ShowTypingAwards(before);
+            }else pendingStart=-1;
+        };
+        Disposed+=delegate{levelPaint.Dispose();};
         box.typed=count=>{
             if(writingRun==null||painting||closingGrowth)return;
-            long previous=Level;
             long before=xp;
             typedTotal+=count;
             xp+=count;
-            RefreshLevel();
+            levelPaint.Start();
             growthClock.Start();
-            if(Level>previous)Celebrate(Level);
-            // 仅对本次正文输入跨过的门槛发出提示，不回放登录时已有的成就。
-            for(int i=0;i<goals.Length;i++){
-                if(before<goals[i]&&xp>=goals[i])Celebrate(Level,i);
-            }
+            if(box.composing||pendingStart>=0){
+                if(pendingStart<0||pendingRun!=writingRun)pendingStart=before;
+                pendingRun=writingRun;
+            }else ShowTypingAwards(before);
         };
         growthClock.Tick+=async delegate{
             if(syncing||closingGrowth)return;

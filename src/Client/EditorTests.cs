@@ -162,6 +162,60 @@ partial class Pine {
         Console.WriteLine("SOURCE EDIT PASS");
     }
 
+    // 比较同一视口在正常、组字、等待排版三种状态下的附加绘制。
+    void TestOverlayStability(){
+        SetDoc("","普通正文\n~~~cs\nint value;\n~~~\n- [ ] 任务\n| A | B |\n|---|---|\n| 1 | 2 |\n表后正文");
+        box.Select(0,0);
+        timer.Stop();
+        using(var expected=new Bitmap(box.Width,box.Height))
+        using(var current=new Bitmap(box.Width,box.Height))
+        using(var before=Graphics.FromImage(expected))
+        using(var after=Graphics.FromImage(current)){
+            before.Clear(paper);
+            box.overlay(before);
+            if(visibleCode.Count<3||visibleTasks.Count!=1||visibleCells.Count!=4)
+                throw new Exception("mixed overlay missing");
+            try{
+                for(int mode=0;mode<2;mode++){
+                    box.composing=mode==0;
+                    if(mode==1)timer.Start();
+                    after.Clear(paper);
+                    box.overlay(after);
+                    for(int y=0;y<box.Height;y+=4)
+                        for(int x=0;x<box.Width;x+=5)
+                            if(expected.GetPixel(x,y)!=current.GetPixel(x,y))
+                                throw new Exception("input overlay changed "+mode);
+                }
+            }finally{box.composing=false;timer.Stop();}
+        }
+        Console.WriteLine("MIXED IME OVERLAY PASS");
+    }
+    void TestInputStability(){
+        TestOverlayStability();
+        SetDoc("","连续输入");
+        box.Focus();
+        box.Select(box.TextLength,0);
+        var context=box.HasInputContext();
+        if(!context)throw new Exception("missing input context");
+        CaptionMessage(box.Handle,0x10D,IntPtr.Zero,IntPtr.Zero);
+        if(!box.composing)throw new Exception("IME start");
+        box.SelectedText="中文";
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<250){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(5);}
+        if(!box.composing||renderedText!="连续输入")throw new Exception("IME interrupted");
+        CaptionMessage(box.Handle,0x10E,IntPtr.Zero,IntPtr.Zero);
+        if(box.composing)throw new Exception("IME end");
+        CaptionMessage(box.Handle,0x102,(IntPtr)'a',IntPtr.Zero);
+        int changes=0;
+        EventHandler changed=delegate{changes++;};
+        box.SelectionChanged+=changed;
+        watch.Restart();
+        while(watch.ElapsedMilliseconds<350){System.Windows.Forms.Application.DoEvents();System.Threading.Thread.Sleep(5);}
+        box.SelectionChanged-=changed;
+        if(changes!=0||box.Text!="连续输入中文a"||renderedText!=box.Text||box.SelectionStart!=box.Text.Length)
+            throw new Exception("input stability "+changes+" "+box.Text);
+        Console.WriteLine("IME CONTEXT + INPUT STABILITY PASS");
+    }
     void TestMixedEdits(){
         string note="开始正文\n## 章节 **一**\n- [x] 已完成\n- [ ] 未完成\n```cs\n简单内容\n```\n"+
             "中间正文\n| 标题 | 列 |\n| --- | --- |\n| 值 | 值 |\n![说明](missing.png)\n"+
@@ -190,6 +244,7 @@ partial class Pine {
         TestBatchMedia();
         TestHistory();
         TestSourceEdits();
+        TestInputStability();
     }
 }
 #endif

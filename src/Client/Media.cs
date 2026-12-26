@@ -168,31 +168,41 @@ partial class Pine {
         }
         return lo;
     }
+    struct CellPaint {public Row row;public int column;public Rectangle bounds;}
+    readonly List<CellPaint> visibleCells=new List<CellPaint>();
+    void MeasureCells(){
+        visibleCells.Clear();
+        for(int index=FirstRowAt(0);index<rows.Count;index++){
+            var row=rows[index];
+            if(BoundsOf(row,0).Top>box.Height)break;
+            for(int j=0;j<row.labels.Length;j++)
+                visibleCells.Add(new CellPaint{row=row,column=j,bounds=BoundsOf(row,j)});
+        }
+    }
     void DrawMedia(Graphics g){
-        if(plain||painting||timer.Enabled||rows.Count==0)return;
+        if(plain||painting||rows.Count==0)return;
+        if(!ReuseLayout)MeasureCells();
         using(var edge=new Pen(Wash(26)))
         using(var bg=new SolidBrush(paper))
         using(var head=new SolidBrush(shadeColor)){
-            for(int index=FirstRowAt(0);index<rows.Count;index++){
-                var row=rows[index];
-                if(BoundsOf(row,0).Top>box.Height)break;
-                for(int j=0;j<row.labels.Length;j++){
-                    var r=BoundsOf(row,j);
-                    g.FillRectangle(row.header?head:bg,r);
-                    if(!row.standalone)g.DrawRectangle(edge,r.X,r.Y,r.Width-1,r.Height-1);
-                    r.Inflate(-Px(8),-Px(6));
-                    if(r.Width<1)continue;
-                    Image im=VisibleImage(row.images[j]);
-                    if(im!=null){
-                        double zoom=Math.Min(1,Math.Min((double)r.Width/im.Width,(double)r.Height/im.Height));
-                        int w=(int)(zoom*im.Width),h=(int)(zoom*im.Height);
-                        if(w>0&&h>0)g.DrawImageUnscaled(PreviewOf(im,w,h),r.X+(r.Width-w)/2,r.Y+(r.Height-h)/2);
-                    }else{
-                        string a=row.standalone?"":row.align[j];
-                        var flags=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.VerticalCenter;
-                        if(a.EndsWith(":"))flags|=a.StartsWith(":")?TextFormatFlags.HorizontalCenter:TextFormatFlags.Right;
-                        TextRenderer.DrawText(g,row.labels[j],row.header?navBold:nav,r,row.header?accent:ink,flags|TextFormatFlags.PreserveGraphicsTranslateTransform);
-                    }
+            foreach(var cell in visibleCells){
+                var row=cell.row;
+                int j=cell.column;
+                var r=cell.bounds;
+                g.FillRectangle(row.header?head:bg,r);
+                if(!row.standalone)g.DrawRectangle(edge,r.X,r.Y,r.Width-1,r.Height-1);
+                r.Inflate(-Px(8),-Px(6));
+                if(r.Width<1)continue;
+                Image im=VisibleImage(row.images[j]);
+                if(im!=null){
+                    double zoom=Math.Min(1,Math.Min((double)r.Width/im.Width,(double)r.Height/im.Height));
+                    int w=(int)(zoom*im.Width),h=(int)(zoom*im.Height);
+                    if(w>0&&h>0)g.DrawImageUnscaled(PreviewOf(im,w,h),r.X+(r.Width-w)/2,r.Y+(r.Height-h)/2);
+                }else{
+                    string a=row.standalone?"":row.align[j];
+                    var flags=TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.VerticalCenter;
+                    if(a.EndsWith(":"))flags|=a.StartsWith(":")?TextFormatFlags.HorizontalCenter:TextFormatFlags.Right;
+                    TextRenderer.DrawText(g,row.labels[j],row.header?navBold:nav,r,row.header?accent:ink,flags|TextFormatFlags.PreserveGraphicsTranslateTransform);
                 }
             }
         }
@@ -283,7 +293,7 @@ partial class Pine {
         rail.Cursor=Paper.SystemHand;
         box.Resize+=delegate{
             position();
-            if(!painting&&rows.Count>0){timer.Stop();timer.Start();}
+            if(!painting&&rows.Count>0){mediaResizePending=true;timer.Stop();timer.Start();}
         };
         box.VScroll+=delegate{if(!painting){rail.Invalidate();if(rows.Count>0||tasks.Count>0||blocks.Count>0)box.Invalidate(false);}};
         rail.Paint+=(s,e)=>{
