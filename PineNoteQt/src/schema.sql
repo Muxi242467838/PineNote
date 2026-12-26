@@ -1,0 +1,62 @@
+PRAGMA busy_timeout=5000;
+--SPLIT
+
+PRAGMA foreign_keys=ON;
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS users(
+ id INTEGER PRIMARY KEY, login TEXT UNIQUE NOT NULL, nick TEXT NOT NULL, bio TEXT DEFAULT '',
+ salt BLOB NOT NULL, hash BLOB NOT NULL);
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS links(
+ sender INTEGER REFERENCES users(id), target INTEGER REFERENCES users(id),
+ accepted INTEGER NOT NULL DEFAULT 0, CHECK(sender<>target));
+--SPLIT
+
+CREATE UNIQUE INDEX IF NOT EXISTS pair ON links(min(sender,target),max(sender,target));
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS presence(sid TEXT PRIMARY KEY,uid INTEGER,seen INTEGER);
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS tickets(sid TEXT PRIMARY KEY,id INTEGER,expires INTEGER);
+--SPLIT
+ CREATE TABLE IF NOT EXISTS chat(seq INTEGER PRIMARY KEY,sender INTEGER,target INTEGER,body TEXT,stamp INTEGER);
+--SPLIT
+ CREATE INDEX IF NOT EXISTS conversation ON chat(sender,target,seq);
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS seenchat(reader INTEGER,peer INTEGER,lastseq INTEGER,PRIMARY KEY(reader,peer));
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS typing_runs(uid INTEGER NOT NULL REFERENCES users(id),run_id TEXT NOT NULL,typed INTEGER NOT NULL,PRIMARY KEY(uid,run_id));
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS lan_keys(owner INTEGER PRIMARY KEY,pub BLOB,secret BLOB);
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS lan_events(owner INTEGER,peer INTEGER,token TEXT,status TEXT,body TEXT,PRIMARY KEY(owner,peer,token));
+--SPLIT
+
+CREATE INDEX IF NOT EXISTS lan_pending ON lan_events(owner,status,peer) WHERE status<>'seen';
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS peer_levels(peer INTEGER PRIMARY KEY REFERENCES users(id),level INTEGER NOT NULL CHECK(level BETWEEN 1 AND 9999));
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS social_awards(uid INTEGER PRIMARY KEY REFERENCES users(id),flags INTEGER NOT NULL);
+--SPLIT
+
+CREATE TRIGGER IF NOT EXISTS award_friend AFTER UPDATE OF accepted ON links WHEN NEW.accepted=1 BEGIN
+ INSERT OR IGNORE INTO social_awards VALUES(NEW.sender,1);
+ INSERT OR IGNORE INTO social_awards VALUES(NEW.target,1);
+END;
+--SPLIT
+
+CREATE TRIGGER IF NOT EXISTS award_chat AFTER INSERT ON chat BEGIN
+ INSERT INTO social_awards VALUES(NEW.sender,3) ON CONFLICT(uid) DO UPDATE SET flags=3 WHERE flags<>3;
+END;
+--SPLIT
+
+

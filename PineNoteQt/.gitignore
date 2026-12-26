@@ -1,0 +1,13 @@
+/toolchain/
+/build/
+/build-static/
+/out/
+/.vs/
+/CMakeUserPresets.json
+/stage*/
+/tests/isolated*/
+/review-*.png
+/review-*.jpg
+/export-check*
+/publication/
+*.log
