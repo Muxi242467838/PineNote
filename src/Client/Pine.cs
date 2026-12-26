@@ -229,8 +229,14 @@ partial class Pine : Form {
     void DrawTasks(Graphics g){
         if(plain||painting||tasks.Count==0)return;
         int edge=Px(1);
-        int top=box.GetCharIndexFromPosition(Point.Empty);
-        foreach(Point t in tasks){if(t.X+32<top)continue;
+        int top=box.GetCharIndexFromPosition(Point.Empty)-32;
+        int lo=0,hi=tasks.Count;
+        while(lo<hi){
+            int mid=lo+(hi-lo)/2;
+            if(tasks[mid].X<top)lo=mid+1;else hi=mid;
+        }
+        for(int j=lo;j<tasks.Count;j++){
+            Point t=tasks[j];
             var r=TaskRect(t.X);if(r.Top>box.Height)break;
             if(!r.IntersectsWith(box.ClientRectangle))continue;
             string label;
@@ -269,26 +275,6 @@ partial class Pine : Form {
     }
     Color ink,muted,accent,code,paper,tint;
     const string demo="# PineNote\n\n点击下面的行内代码，试着修改函数名。\n\n调用 `LoadFile()` 读取文件，按 **Ctrl + S** 保存。\n\n## 代码示例\n\n```cpp\nint main() {\n    return 0;\n}\n```\n\n## 写作清单\n\n- [x] 查看代码和格式符的颜色\n- [ ] 新建一篇本地笔记\n\n> Ctrl + O 打开文件，Ctrl + Shift + S 另存为。";
-    class Snapshot { public string text; public int pos; }
-    List<Snapshot> history=new List<Snapshot>();
-    int current=-1;
-    void Record(string snapshot=null){
-        string value=snapshot??box.Text;if(current>=0 && history[current].text==value)return;
-        history.RemoveRange(current+1,history.Count-current-1);
-        history.Add(new Snapshot{text=value,pos=box.SelectionStart});
-        if(history.Count>Math.Min(100,Math.Max(3,8000000/Math.Max(1,box.TextLength))))history.RemoveAt(0);
-        current=history.Count-1;
-    }
-    void Step(int dir){
-        Record();
-        int i=current+dir;
-        if(i<0||i>=history.Count)return;
-        current=i;
-        box.Text=history[i].text;
-        box.Select(history[i].pos,0);
-        box.ScrollToCaret();
-        FormatDoc();
-    }
     Panel side=new EditorSurface();
     Label caption=new Label();
     int section=-1,hover=-1;
@@ -642,7 +628,11 @@ partial class Pine : Form {
             reveal.Stop();
             if(!plain)RevealNearCaret();Follow();
         };
-        Shown+=async delegate{box.Focus();
+        Shown+=async delegate{
+#if TEST
+            if(benchmarking)return;
+#endif
+            box.Focus();
 #if !TEST
             await Restore();
 #else
@@ -821,14 +811,19 @@ partial class Pine : Form {
         tab.Inflate(-Px(4),0);
         TextRenderer.DrawText(g,label,navBold,tab,accent,tabColor,flags|TextFormatFlags.HorizontalCenter|TextFormatFlags.PreserveGraphicsTranslateTransform);
     }
+    // 代码块按文档位置排序，编辑和滚动共用同一个查找逻辑。
+    int FirstBlockAt(int first){
+        int lo=0,hi=blocks.Count;
+        while(lo<hi){
+            int mid=lo+(hi-lo)/2;
+            if(blocks[mid].end<first)lo=mid+1;else hi=mid;
+        }
+        return lo;
+    }
     void DrawBlocks(Graphics g){
         if(plain||painting||timer.Enabled||blocks.Count==0)return;
         int first=box.GetCharIndexFromPosition(Point.Empty);
-        int lo=0,hi=blocks.Count;
-        while(lo<hi){
-            int mid=(lo+hi)/2;
-            if(blocks[mid].end<first)lo=mid+1;else hi=mid;
-        }
+        int lo=FirstBlockAt(first);
         int width=box.ClientSize.Width;
         int selection=box.SelectionStart,length=box.SelectionLength;
         using(var fill=new SolidBrush(shadeColor)){
@@ -911,7 +906,7 @@ partial class Pine : Form {
         if(top < -32767)pos.Y=-top;
         return pos;
     }
-    // 正文插删只平移后续标题和内联标记。含独立段落布局的行仍走完整排版。
+    // 普通段落的增删不改变 Markdown 结构。所有依赖原文下标的缓存必须一起平移。
     void ShiftBodyOffsets(int end,int delta){
         if(delta==0)return;
         for(int j=places.Count-1;j>=0&&places[j]>=end;j--){
@@ -929,31 +924,66 @@ partial class Pine : Form {
             Point p=hiddenRuns[j];
             if(p.X>=end)hiddenRuns[j]=new Point(p.X+delta,p.Y);
         }
+        for(int j=blocks.Count-1;j>=0&&blocks[j].start>=end;j--){
+            var block=blocks[j];
+            block.start+=delta;
+            block.end+=delta;
+            if(block.close>=0)block.close+=delta;
+            block.headerEnd+=delta;
+            block.labelStart+=delta;
+            blocks[j]=block;
+        }
+        for(int j=rows.Count-1;j>=0&&rows[j].start>=end;j--){
+            rows[j].start+=delta;
+            if(rows[j].next>=0)rows[j].next+=delta;
+        }
+        for(int j=tasks.Count-1;j>=0&&tasks[j].X>=end;j--){
+            var item=tasks[j];
+            // 复选框用正负号记录是否完成，偏移量只作用于下标。
+            tasks[j]=new Point(item.X+delta,item.Y>0?item.Y+delta:item.Y-delta);
+        }
+        if(taskLabels.Count!=0){
+            var shifted=new Dictionary<int,string>(taskLabels.Count);
+            foreach(var item in taskLabels)shifted.Add(item.Key>=end?item.Key+delta:item.Key,item.Value);
+            taskLabels=shifted;
+        }
     }
-    static readonly Regex simpleBody=new Regex(@"^[\p{L}\p{N} ，。！？、,!?]+$");
-    int bodyStart;
+    // 即使代码内容只含汉字，也必须保留语法颜色和段落缩进。未闭合围栏一直覆盖到文末。
+    bool InCodeBlock(int start){
+        int lo=FirstBlockAt(start);
+        return lo<blocks.Count&&blocks[lo].start<=start;
+    }
+    static readonly char[] bodyMarkers={'`','~','*','_','[','|'};
+    static readonly char[] sourceMarkers={'#','`','~'};
+    static bool SimpleBody(string line){
+        return line.IndexOfAny(bodyMarkers)<0&&!prefix.IsMatch(line);
+    }
     bool TryBodyEdit(string text){
         string old=renderedText;
-        if(painting||box.composing||bodyStart>=old.Length||text==old)return false;
-        int at=0,limit=Math.Min(old.Length,text.Length);
-        while(at<limit&&old[at]==text[at])at++;
-        int start=at==0?0:text.LastIndexOf('\n',at-1)+1;
-        if(start<bodyStart||start>=old.Length)return false;
-        int end=text.IndexOf('\n',at);
-        if(end<0)end=text.Length;
-        int previous=end+old.Length-text.Length;
-        // 仅接受单行修改，后续内容必须逐字相同。
-        if(previous<at||old.IndexOf('\n',at,previous-at)>=0||
-           String.CompareOrdinal(old,previous,text,end,text.Length-end)!=0)return false;
-        string line=text.Substring(start,end-start);
-        if(line.Length==0||line.Length>4096||!simpleBody.IsMatch(line)||
-           !simpleBody.IsMatch(old.Substring(start,previous-start)))return false;
+        if(painting||box.composing||text==old)return false;
         int pos=box.SelectionStart,len=box.SelectionLength;
+        EditSpan edit=EditSpan.Locate(old,text,pos);
+        int start=edit.start==0?0:text.LastIndexOf('\n',edit.start-1)+1;
+        int end=text.IndexOf('\n',edit.newEnd);
+        if(end<0)end=text.Length;
+        int previous=edit.oldEnd+(end-edit.newEnd);
+        if(plain){
+            // 源码模式只维护标题索引。检查新旧完整行，避免换行拼接出标题或围栏。
+            if(old.IndexOfAny(sourceMarkers,start,previous-start)>=0||
+               text.IndexOfAny(sourceMarkers,start,end-start)>=0)return false;
+        }else{
+            if(InCodeBlock(start)||end-start>4096||previous-start>4096)return false;
+            if(text.IndexOf('\n',edit.start,edit.newEnd-edit.start)>=0||
+               old.IndexOf('\n',edit.start,edit.oldEnd-edit.start)>=0)return false;
+            if(!SimpleBody(text.Substring(start,end-start))||
+               !SimpleBody(old.Substring(start,previous-start)))return false;
+        }
         Point scroll=ScrollPosition();
         painting=true;
         SendMessage(box.Handle,11,IntPtr.Zero,ref scroll);
         try{
-            Style(start,line.Length,ink,plain?mono:normal);
+            if(plain)Style(edit.start,edit.newEnd-edit.start,ink,mono);
+            else Style(start,end-start,ink,normal);
             ShiftBodyOffsets(previous,text.Length-old.Length);
             renderedText=text;
         }finally{
@@ -976,32 +1006,28 @@ partial class Pine : Form {
         try{
             outline.ResetList();places.Clear();tasks.Clear();taskLabels.Clear();
             string text=snapshot??box.Text;
-            // 全文重置样式时统一移除旧隐藏属性。
             blocks.Clear();renderedText=text;
             hiddenRuns.Clear();
             marks.Clear();ranges.Clear();group=-1;caret=a;
-            if(!sourceReady)Hidden(false,4);
             int fenceStart=0,fenceLength=0;
-            // 普通 Markdown 一次导入样式，带特殊段落布局的文档保留原生流程。
-            if(!plain&&!retryNative&&text.Length>=1000&&text.Length<=250000&&
-                !text.Contains("|")&&!text.Contains("![")){
+            // 一次提交整份样式，导入失败或原文不一致时再回退到逐段设置。
+            if(!plain&&!retryNative&&text.Length>=1000&&text.Length<=250000){
                 batch=new RichBatch(this,text);
             }
+            bool reset=!sourceReady&&batch==null;
+            if(reset)Hidden(false,4);
             rows.Clear();
             Style(0,text.Length,ink,plain?mono:normal);
-            if(!sourceReady){
+            if(reset){
                 box.SelectAll();box.SelectionIndent=0;box.SelectionRightIndent=0;Space(0);
             }
             string[] lines=text.Split('\n');
-            bodyStart=0;
             int tableEnd=-1;
             int offset=0;
             string fence=null,language="";
             for(int indexLine=0;indexLine<lines.Length;indexLine++){
                 string line=lines[indexLine];
                 int i=offset;offset+=line.Length+1;
-                // 围栏、表格和含标记的行都交给完整排版处理。
-                if(!plain&&(fence!=null||line.Contains("|")||line.Contains("![")||line.Contains("```")||line.Contains("~~~")))bodyStart=offset;
                 string trim=line.TrimStart();
                 if(fence!=null){
                     bool end=trim.StartsWith(fence)&&trim.TrimEnd().Trim(fence[0]).Length==0;
@@ -1060,7 +1086,6 @@ partial class Pine : Form {
                 Match task=taskPattern.Match(line);
                 int scan=m.Length;
                 if(task.Success){
-                    bodyStart=offset;
                     int start=i+task.Groups[2].Index;
                     int index=i+task.Groups[3].Index;
                     bool complete=task.Groups[3].Value!=" ";
@@ -1164,8 +1189,8 @@ partial class Pine : Form {
         string normalized=(bom?text.Substring(1):text).Replace("\r\n","\n").Replace('\r','\n');
         box.Text=normalized;
         baseline=box.Text;
-        history.Clear();current=-1;
-        box.Select(0,0);active=false;Record(baseline);timer.Stop();FormatDoc(baseline,false,plain);
+        history.Reset(baseline,0);
+        box.Select(0,0);active=false;timer.Stop();FormatDoc(baseline,false,plain);
     }
     bool LeaveDoc(){
         FinishLanguage(true);
@@ -1435,6 +1460,7 @@ partial class Pine : Form {
         box.Select(6,0);box.SelectedText="追加";timer.Stop();
         if(!TryBodyEdit(box.Text)||places.Count!=1||box.SelectionStart!=8)throw new Exception("body edit");
         if(TryBodyEdit(box.Text+"**bold**")||TryBodyEdit(box.Text+"\n换行"))throw new Exception("body fallback");
+        TestMixedEdits();
         SetDoc("",demo);
         int oldWidth=Width;Width=MinimumSize.Width;Application.DoEvents();
         Console.WriteLine("tips "+bar.ShowItemToolTips+" overflow "+bar.OverflowButton.Visible);
@@ -1566,6 +1592,11 @@ partial class Pine : Form {
         Application.SetCompatibleTextRenderingDefault(false);
         var app=new Pine();
 #if TEST
+        if(args.Length>0&&args[0]=="--benchmark"){
+            try{app.BenchmarkEditor();}catch(Exception ex){Console.WriteLine(ex);Environment.ExitCode=1;}
+            finally{app.Dispose();}
+            return;
+        }
         if(args.Length>0&&args[0]=="--export-test"){
             try{app.TestImageExport();}catch(Exception ex){Console.WriteLine(ex);Environment.ExitCode=1;}
             return;

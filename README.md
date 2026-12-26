@@ -4,14 +4,14 @@ Windows 原生 Markdown 编辑器 · x64 · MIT · [English](README_EN.md)
 
 用普通 UTF-8 文件写笔记。编辑区会在光标附近展开 Markdown 标记，支持大纲、任务列表、表格和本地图片。离线写作无需账号。可选的好友和文字聊天服务适合可信小组。
 
-## 下载 v1.1.0
+## 下载 v1.1.1
 
 | 文件 | 怎么选 |
 | --- | --- |
 | [PineNote.exe](https://github.com/Muxi242467838/PineNote/releases/latest/download/PineNote.exe) | 可离线编辑、导出文档或连接现有共享服务 |
 | [Windows 便携包](https://github.com/Muxi242467838/PineNote/releases/latest/download/PineNote-Windows-x64.zip) | EXE、本机账号脚本、说明和许可证。启用本机账号需 Node.js 26 |
 | [局域网服务端](https://github.com/Muxi242467838/PineNote/releases/latest/download/PineNote-Server.zip) | 主机用的脚本包，依赖 Node.js 26 和 PowerShell 7 |
-| [完整源码 ZIP](https://github.com/Muxi242467838/PineNote/archive/refs/tags/v1.1.0.zip) | 开发者下载，包含客户端、服务端、构建脚本和测试 |
+| [完整源码 ZIP](https://github.com/Muxi242467838/PineNote/archive/refs/tags/v1.1.1.zip) | 开发者下载，包含客户端、服务端、构建脚本和测试 |
 
 [全部版本和 SHA256SUMS.txt](https://github.com/Muxi242467838/PineNote/releases) · [使用说明](docs/Guide.md) · [局域网配置](docs/Network.md) · [从源码构建](docs/Build.md)
 

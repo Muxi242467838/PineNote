@@ -18,4 +18,10 @@ node --test tests/server.test.cjs
 
 编译器需要 .NET Framework 自带的 System.IO.Compression，文档导出无需安装 Office。完整桌面测试会检查导出样例、账号切换、成长进度及侧栏布局，生成的临时文件保存在 work 和 artifacts 中。
 
+只测编辑器性能时，运行下面的命令。测试使用合成笔记，分别记录正文、代码、表格和轻量源码的打开与编辑耗时，并检查撤销记录的文本量。打开时间取三次的中位数，单次编辑包含插入、记录及排版，不含输入防抖等待时间。建议在相同电脑、显示缩放和负载下重复对比。
+
+```powershell
+& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File .\scripts\test.ps1 -Benchmark
+```
+
 发布前同步更新 Version.cs、PineNote.manifest、下载链接和变更记录。推送与产品版本对应的 v 标签即可触发自动发布。常规提交只编译和测试。

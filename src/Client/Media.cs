@@ -16,8 +16,9 @@ partial class Pine {
     }
     [DllImport("user32.dll",EntryPoint="SendMessageW")]
     static extern IntPtr SetParagraph(IntPtr h,int msg,IntPtr flags,ref Paragraph format);
+    int SpaceTwips(int height){return (int)(height*15/scale);}
     void Space(int height){
-        var fmt=new Paragraph{size=188,mask=128,after=(int)(height*15/scale)};
+        var fmt=new Paragraph{size=188,mask=128,after=SpaceTwips(height)};
         SetParagraph(box.Handle,0x447,IntPtr.Zero,ref fmt);
     }
     class Row {
@@ -147,8 +148,9 @@ partial class Pine {
         }
         Style(start,line.Length,paper,spacer);
         if(line.Length>1)HideRange(start+1,line.Length-1);
-        box.Select(start,1);
-        Space(separator?0:Math.Max(0,height-spacer.Height-(header?Px(4):0)));
+        int after=separator?0:Math.Max(0,height-spacer.Height-(header?Px(4):0));
+        if(batch!=null)batch.Indent(start,start+line.Length,0,0,after);
+        else{box.Select(start,1);Space(after);}
     }
     Rectangle BoundsOf(Row row,int column){
         int w=MediaWidth(),n=row.labels.Length;
