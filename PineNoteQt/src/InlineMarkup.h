@@ -7,6 +7,10 @@ inline const QRegularExpression &inlineSyntax() {
     return pattern;
 }
 
+inline bool mayHaveInlineMarkup(QStringView text) {
+    return text.contains('*')||text.contains('_')||text.contains(QChar(96))||text.contains('[')||text.contains('~');
+}
+
 inline bool isStrong(const QString &marker) {
     return marker.size()>=2 && (marker.front()=='*'||marker.front()=='_');
 }
@@ -15,8 +19,19 @@ inline bool isEmphasis(const QString &marker) {
     return (marker.size()==1||marker.size()==3)&&(marker.front()=='*'||marker.front()=='_');
 }
 
+struct InlineSpan {
+    int begin;
+    int end;
+    QString marker;
+
+    bool covers(int first,int last) const {
+        return !marker.isEmpty()&&((first>=begin+marker.size()&&last<=end-marker.size())||
+                                  (first==begin&&last==end));
+    }
+};
+
 inline QRegularExpressionMatch inlineAt(const QString &text,int start,int end) {
-    if (text.size()>4096||end>text.size()) {
+    if (text.size()>4096||end>text.size()||!mayHaveInlineMarkup(text)) {
         return {};
     }
     auto matches=inlineSyntax().globalMatch(text);
@@ -25,11 +40,8 @@ inline QRegularExpressionMatch inlineAt(const QString &text,int start,int end) {
         if (hit.capturedStart()>start) {
             break;
         }
-        if (!hit.capturedLength(1)) {
-            continue;
-        }
-        if ((start>=hit.capturedStart(2)&&end<=hit.capturedEnd(2))||
-            (start==hit.capturedStart()&&end==hit.capturedEnd())) {
+        InlineSpan span{int(hit.capturedStart()),int(hit.capturedEnd()),hit.captured(1)};
+        if (span.covers(start,end)) {
             return hit;
         }
     }

@@ -9,7 +9,8 @@
  */
 #ifndef _PINENOTE_FORMATTING_H_ // 防止重复包含
 #define _PINENOTE_FORMATTING_H_ ///< 头文件保护
-#include "InlineMarkup.h" // 引入"Base.h"接口
+#include "InlineMarkup.h"
+#include "CodeFence.h"
 
 class OutlineTree : public QTreeWidget ///< 保留原生树的键盘和鼠标折叠行为
 { // 开始处理
@@ -67,6 +68,171 @@ public: ///< 由主窗口创建
     } // 结束当前作用域
 }; // 结束当前作用域
 
+inline void formatRows(QTextEdit &edit,const QString &mark,int headingStep=0) {
+    if (edit.isReadOnly()) {
+        return;
+    }
+    auto cursor=edit.textCursor();
+    const bool reverse=cursor.position()<cursor.anchor();
+    int start=cursor.selectionStart();
+    int end=cursor.selectionEnd();
+    const auto first=edit.document()->findBlock(start);
+    const auto last=edit.document()->findBlock(qMax(start,end-1));
+    const bool heading=mark.isEmpty()||mark.startsWith('#');
+    const bool quote=mark=="> ";
+    static const QRegularExpression titlePattern(R"(^( {0,3})(#{1,6})(?:[ \t]+|$))");
+    static const QRegularExpression quotePattern(R"(^( {0,3})(>)[ \t]?)");
+    static const QRegularExpression listPattern(R"(^([ \t]*)([-+*](?:[ \t]+\[[ xX]\])?|\d{1,9}[.)])(?:[ \t]+|$))");
+    const auto &pattern=heading?titlePattern:(quote?quotePattern:listPattern);
+    const auto matches=[&](const QString &current) {
+        if (current.isEmpty()) {
+            return false;
+        }
+        if (heading||quote) {
+            return current==mark.trimmed();
+        }
+        if (mark=="1. ") {
+            return current.front().isDigit();
+        }
+        return mark=="- "?current.size()==1:current.endsWith(']');
+    };
+    bool strip=!headingStep;
+    for (auto row=first;row.isValid()&&row.position()<=last.position();row=row.next()) {
+        if (row.userState()>0||row.previous().userState()>0||row.userState()<-1) {
+            return;
+        }
+        if (strip&&!matches(pattern.match(row.text()).captured(2))) {
+            strip=false;
+        }
+    }
+    cursor.beginEditBlock();
+    // 从末行往前修改，避免前面的标记改变后续位置。整组变更一次撤销。
+    for (auto row=last;row.isValid()&&row.position()>=first.position();row=row.previous()) {
+        const auto text=row.text();
+        const auto hit=pattern.match(text);
+        const auto current=hit.captured(2);
+        int indent=0;
+        while (indent<text.size()&&((indent<3&&text.at(indent)==' ')||(!heading&&!quote&&text.at(indent).isSpace()))) {
+            ++indent;
+        }
+        const int oldLength=hit.hasMatch()?hit.capturedLength()-indent:0;
+        QString replacement=strip?QString():mark;
+        if (headingStep) {
+            const int level=qBound(0,int(current.size())+headingStep,6);
+            if (level==current.size()) {
+                continue;
+            }
+            replacement=level?QString(level,'#')+" ":QString();
+        } else if (!strip&&mark=="1. ") {
+            replacement=QString::number(row.blockNumber()-first.blockNumber()+1)+". ";
+        } else if (!strip&&matches(current)) {
+            continue;
+        }
+        if (text.mid(indent,oldLength)==replacement) {
+            continue;
+        }
+        const int pos=row.position()+indent;
+        cursor.setPosition(pos);
+        cursor.setPosition(pos+oldLength,QTextCursor::KeepAnchor);
+        cursor.insertText(replacement);
+        const auto shift=[&](int p) {
+            return p<pos?p:pos+int(replacement.size())+qMax(0,p-pos-oldLength);
+        };
+        start=shift(start);
+        end=shift(end);
+    }
+    cursor.endEditBlock();
+    cursor.setPosition(reverse?end:start);
+    cursor.setPosition(reverse?start:end,QTextCursor::KeepAnchor);
+    edit.setTextCursor(cursor);
+    edit.setFocus();
+}
+
+inline void toggleCodeFence(QTextEdit &edit,QChar symbol) {
+    if (edit.isReadOnly()) {
+        return;
+    }
+    auto cursor=edit.textCursor();
+    int start=cursor.selectionStart();
+    int end=cursor.selectionEnd();
+    const bool reverse=cursor.position()<cursor.anchor();
+    auto first=edit.document()->findBlock(start);
+    auto last=edit.document()->findBlock(qMax(start,end-1));
+    QTextBlock open,close;
+    if (first.userState()>0||first.previous().userState()>0) {
+        open=first.userState()>0?first:first.previous();
+        while (open.previous().userState()>0) {
+            open=open.previous();
+        }
+        close=open.next();
+        while (close.isValid()&&close.userState()>0) {
+            close=close.next();
+        }
+    } else if (first.userState()==-1) {
+        const auto range=CodeFence::plainRange(first);
+        open=range.first;
+        close=range.second;
+    }
+    if (open.isValid()&&(!close.isValid()||last.position()>close.position())) {
+        return;
+    }
+    if (open.isValid()) {
+        const int base=open.position();
+        const int body=open.next().position();
+        const int limit=qMax(body,close.position()-1);
+        start=base+qBound(body,start,limit)-body;
+        end=base+qBound(body,end,limit)-body;
+        cursor.beginEditBlock();
+        cursor.setPosition(close.position()+close.length()-1);
+        cursor.setPosition(limit,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+        cursor.setPosition(base);
+        cursor.setPosition(body,QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+        cursor.endEditBlock();
+    } else {
+        int width=3;
+        for (auto row=first;row.isValid()&&row.position()<=last.position();row=row.next()) {
+            const auto text=row.text().trimmed();
+            if (text.size()>=width&&CodeFence::closing(text,2*width+int(symbol=='~'))) {
+                width=text.size()+1;
+            }
+        }
+        // 总是包住整行，不在段首、段尾额外插入空行。
+        const auto fence=QString(width,symbol);
+        const int bottom=last.position()+last.length()-1;
+        end=qMin(end,bottom);
+        cursor.beginEditBlock();
+        cursor.setPosition(bottom);
+        cursor.insertText("\n"+fence);
+        cursor.setPosition(first.position());
+        cursor.insertText(fence+"\n");
+        cursor.endEditBlock();
+        start+=width+1;
+        end+=width+1;
+    }
+    cursor.setPosition(reverse?end:start);
+    cursor.setPosition(reverse?start:end,QTextCursor::KeepAnchor);
+    edit.setTextCursor(cursor);
+    edit.setFocus();
+}
+
+inline void insertMarkdownLink(QTextEdit &edit) {
+    auto cursor=edit.textCursor();
+    if (edit.isReadOnly()||cursor.selectedText().contains(QChar::ParagraphSeparator)) {
+        return;
+    }
+    const int start=cursor.selectionStart();
+    const bool hasText=cursor.hasSelection();
+    const auto label=hasText?cursor.selectedText():QString("链接文字");
+    const QString url="https://";
+    cursor.insertText("["+label+"]("+url+")");
+    cursor.setPosition(start+(hasText?label.size()+3:1));
+    cursor.setPosition(cursor.position()+(hasText?url.size():label.size()),QTextCursor::KeepAnchor);
+    edit.setTextCursor(cursor);
+    edit.setFocus();
+}
+
 /**
  * @brief 切换行前缀或成对标记并保留内容选区
  * @param [IN,OUT] _objEdit 编辑器
@@ -86,49 +252,15 @@ inline void ToggleFormat(QTextEdit &_objEdit,const QString &_strLeft,const QStri
     int nStart=objCursor.selectionStart(); ///< 文档起点
     int nEnd=objCursor.selectionEnd(); ///< 文档终点
 
-    if (_strRight.isEmpty()) ///< 标题或引用按整行切换
-    { // 开始处理
-        const auto first=_objEdit.document()->findBlock(nStart);
-        const auto last=_objEdit.document()->findBlock(qMax(nStart,nEnd-1));
-        const bool isHeading=_strLeft.startsWith('#');
-        static const QRegularExpression heading(R"(^( {0,3})(#{1,6})(?:[ \t]+|$))");
-        static const QRegularExpression quote(R"(^( {0,3})(>)[ \t]?)");
-        const auto &pattern=isHeading?heading:quote;
-        bool strip=true;
-        for (auto row=first;row.isValid()&&row.position()<=last.position();row=row.next()) {
-            if (pattern.match(row.text()).captured(2)!=_strLeft.trimmed()) {
-                strip=false;
-                break;
-            }
-        }
-        objCursor.beginEditBlock();
-        for (auto row=last;row.isValid()&&row.position()>=first.position();row=row.previous()) {
-            const auto text=row.text();
-            const auto hit=pattern.match(text);
-            if (!strip&&hit.captured(2)==_strLeft.trimmed()) {
-                continue;
-            }
-            int indent=0;
-            while (indent<3&&indent<text.size()&&text.at(indent)==' ') {
-                ++indent;
-            }
-            const int pos=row.position()+indent;
-            const int oldLength=hit.hasMatch()?hit.capturedLength()-indent:0;
-            const QString replacement=strip?QString():_strLeft;
-            objCursor.setPosition(pos);
-            objCursor.setPosition(pos+oldLength,QTextCursor::KeepAnchor);
-            objCursor.insertText(replacement);
-            const auto shift=[&](int p) {
-                return p<pos?p:pos+int(replacement.size())+qMax(0,p-pos-oldLength);
-            };
-            nStart=shift(nStart);
-            nEnd=shift(nEnd);
-        }
-        objCursor.endEditBlock(); ///< 结束组合操作
-    } // 结束当前作用域
-    else ///< 对称格式
-    { // 开始处理
-        const bool c_bFence=_strLeft.contains('\n'); ///< 代码围栏跨行
+    if (_strRight.isEmpty()) {
+        formatRows(_objEdit,_strLeft);
+        return;
+    }
+    if (_strLeft.contains('\n')) {
+        toggleCodeFence(_objEdit,_strLeft.contains('~')?QChar('~'):QChar(96));
+        return;
+    }
+    {
         const auto c_objBlock=_objEdit.document()->findBlock(nStart); ///< 仅检查附近标记
         const int c_nSize=_strLeft.size(); ///< 标记长度
         auto objRange=objCursor; ///< 安全截取上下文
@@ -147,45 +279,12 @@ inline void ToggleFormat(QTextEdit &_objEdit,const QString &_strLeft,const QStri
             bInside=bInside&&(!strText.startsWith("**")||strText.startsWith("***")); ///< 保留粗体
         } // 结束当前作用域
 
-        if (c_bFence&&!bOutside&&!bInside) ///< 光标或部分选区位于已有代码块
-        { // 开始处理
-            auto objOpen=c_objBlock.userState()<=0&&c_objBlock.previous().userState()>0?c_objBlock.previous():c_objBlock; ///< 从当前位置定位起始行
-            while (objOpen.isValid()&&objOpen.userState()>0&&objOpen.previous().userState()>0) ///< 沿围栏回溯
-            { // 开始处理
-                objOpen=objOpen.previous(); ///< 查找首行
-            } // 结束当前作用域
-            if (objOpen.isValid()&&objOpen.userState()>0) ///< 已解析的代码块
-            { // 开始处理
-                auto objClose=objOpen.next(); ///< 查找对应结束标记
-                while (objClose.isValid()&&objClose.userState()>0) ///< 包含多行正文
-                { // 开始处理
-                    objClose=objClose.next(); ///< 前进一行
-                } // 结束当前作用域
-                if (objClose.isValid()&&nEnd<=objClose.position()+objClose.length()-1) ///< 不跨越其他块
-                { // 开始处理
-                    const int c_nBody=objOpen.next().position(); ///< 代码起点
-                    const int c_nLimit=qMax(c_nBody,objClose.position()-1); ///< 代码结尾
-                    const int c_nBase=objOpen.position(); ///< 新段落起点
-                    objRange.setPosition(c_nBody); ///< 提取正文
-                    objRange.setPosition(c_nLimit,QTextCursor::KeepAnchor); ///< 排除围栏
-                    const auto c_strBody=objRange.selectedText(); ///< 保留段落换行
-                    objCursor.setPosition(c_nBase); ///< 覆盖首标记
-                    objCursor.setPosition(objClose.position()+objClose.length()-1,QTextCursor::KeepAnchor); ///< 覆盖尾标记
-                    objCursor.insertText(c_strBody); ///< 单步移除
-                    objCursor.setPosition(c_nBase+qBound(c_nBody,nStart,c_nLimit)-c_nBody); ///< 还原起点
-                    objCursor.setPosition(c_nBase+qBound(c_nBody,nEnd,c_nLimit)-c_nBody,QTextCursor::KeepAnchor); ///< 还原终点
-                    _objEdit.setTextCursor(objCursor); ///< 同步位置
-                    _objEdit.setFocus(); ///< 返回编辑
-                    return; ///< 防止重复包裹
-                } // 结束当前作用域
-            } // 结束当前作用域
-        } // 结束当前作用域
-        if (!c_bFence&&!bOutside&&c_objBlock.isValid()&&c_objBlock.length()<=4097) {
+        if (!bOutside&&c_objBlock.isValid()&&c_objBlock.length()<=4097) {
             const int base=c_objBlock.position();
             const auto hit=inlineAt(c_objBlock.text(),nStart-base,nEnd-base);
             const auto marker=hit.captured(1);
             const bool removeCode=marker.startsWith(QChar(96))&&_strLeft==QString(QChar(96));
-            if (removeCode||(_strLeft=="**"&&isStrong(marker))||(_strLeft=="*"&&isEmphasis(marker))) {
+            if (removeCode||(_strLeft=="~~"&&marker=="~~")||(_strLeft=="**"&&isStrong(marker))||(_strLeft=="*"&&isEmphasis(marker))) {
                 // 只去掉切换的那层标记，保留另一种强调和选区方向。
                 const int count=removeCode?marker.size():c_nSize;
                 const int left=base+hit.capturedStart();

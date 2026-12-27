@@ -28,6 +28,14 @@ class NoteExport {
         auto pos=layout->hitTest(QPointF(16,start+limit),Qt::FuzzyHit);
         auto block=copy.document()->findBlock(pos);
         if (block.isValid()) {
+            // 第一行能跟语言标签一起放到下一页时，不把标签单独留在页尾。
+            const auto previous=block.previous();
+            if (previous.isValid()&&previous.userState()>0&&previous.previous().userState()<=0) {
+                const int header=qFloor(layout->blockBoundingRect(previous).top());
+                if (header>start&&header<=start+limit&&layout->blockBoundingRect(block).bottom()-header<=limit) {
+                    return header;
+                }
+            }
             const auto top=layout->blockBoundingRect(block).top();
             const auto lines=block.layout();
             for (int i=lines->lineCount()-1;i>=0;--i) {
@@ -74,11 +82,10 @@ public:
         copy.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         copy.setFixedSize(inner,1400);
         copy.m_pSyntax->sizes=source.m_pSyntax->sizes;
+        copy.m_pSyntax->faces=source.m_pSyntax->faces;
         copy.m_pSyntax->m_strRoot=source.m_pSyntax->m_strRoot;
         copy.show();
         copy.loadNote(source.document()->toRawText().replace(QChar::ParagraphSeparator,'\n'),false,false);
-        copy.m_pSyntax->m_nCaret=-1;
-        copy.m_pSyntax->rehighlight();
         height=qCeil(copy.document()->documentLayout()->documentSize().height());
     }
     int imageHeight() const {

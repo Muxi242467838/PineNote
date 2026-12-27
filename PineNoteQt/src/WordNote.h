@@ -18,9 +18,14 @@ class WordNote {
     static QString rgb(const QColor &color) {
         return color.name().mid(1);
     }
-    QString run(const QString &text,int size,bool bold=false,bool italic=false,bool code=false,bool strike=false) const {
-        const QString family=code?"Consolas":"Calibri";
-        QString xml="<w:r><w:rPr><w:rFonts w:ascii=\""+family+"\" w:hAnsi=\""+family+"\" w:eastAsia=\"Microsoft YaHei\"/>";
+    QString run(const QString &text,int size,bool bold=false,bool italic=false,bool code=false,bool strike=false,bool title=false) const {
+        // 没选字体时保持旧文档的兼容字体。等宽西文字体缺少的中文交给正文字体。
+        const auto &faces=syntax.faces;
+        const auto normal=title&&!faces.title.isEmpty()?faces.title:faces.body;
+        const auto selected=code?faces.code:normal;
+        const auto family=escape(selected.isEmpty()?(code?QString("Consolas"):QString("Calibri")):selected);
+        const auto east=escape(normal.isEmpty()?QString("Microsoft YaHei"):normal);
+        QString xml="<w:r><w:rPr><w:rFonts w:ascii=\""+family+"\" w:hAnsi=\""+family+"\" w:eastAsia=\""+east+"\"/>";
         if (bold) {
             xml+="<w:b/>";
         }
@@ -37,23 +42,23 @@ class WordNote {
         xml+=escape(text).replace("\t","</w:t><w:tab/><w:t xml:space=\"preserve\">");
         return xml+"</w:t></w:r>";
     }
-    QString inlineRuns(const QString &text,int size,bool strong=false) const {
+    QString inlineRuns(const QString &text,int size,bool strong=false,bool title=false) const {
         auto matches=inlineSyntax().globalMatch(text);
         int offset=0;
         QString xml;
         while (matches.hasNext()) {
             const auto hit=matches.next();
-            xml+=run(text.mid(offset,hit.capturedStart()-offset),size,strong);
+            xml+=run(text.mid(offset,hit.capturedStart()-offset),size,strong,false,false,false,title);
             const auto marker=hit.captured(1);
             if (marker.isEmpty()) {
-                xml+=run(hit.captured(3)+" ("+hit.captured(4)+")",size,strong);
+                xml+=run(hit.captured(3)+" ("+hit.captured(4)+")",size,strong,false,false,false,title);
             } else {
                 const bool bold=strong||isStrong(marker);
-                xml+=run(hit.captured(2),size,bold,isEmphasis(marker),marker.startsWith(QChar(96)),marker=="~~");
+                xml+=run(hit.captured(2),size,bold,isEmphasis(marker),marker.startsWith(QChar(96)),marker=="~~",title);
             }
             offset=hit.capturedEnd();
         }
-        return xml+run(text.mid(offset),size,strong);
+        return xml+run(text.mid(offset),size,strong,false,false,false,title);
     }
     bool embed(const QString &path) {
         auto image=syntax.Preview(path);
@@ -156,7 +161,7 @@ class WordNote {
             if (!code&&check.hasMatch()) {
                 line=(check.captured(1)==" "?"☐  ":"☑  ")+line.mid(check.capturedLength());
             }
-            body+=code?run(line,size,false,false,true):inlineRuns(line,size,isTitle);
+            body+=code?run(line,size,false,false,true):inlineRuns(line,size,isTitle,isTitle);
             body+="</w:p>";
         }
         if (table) {

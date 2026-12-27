@@ -11,12 +11,13 @@ cmake -G Ninja "-DQt6_DIR:PATH=$q/toolchain/static/lib/cmake/Qt6" -S . -B build-
 if($LASTEXITCODE){throw "配置失败"}
 cmake --build build-static --parallel 6
 if($LASTEXITCODE){throw "编译失败"}
-dumpbin /dependents build-static/PineNote.exe
+$target=if($Check){"$q/build-static/Testing/PineNoteChecks.exe"}else{"$q/build-static/PineNote.exe"}
+dumpbin /dependents $target
 
 if($Check){
     $env:QT_PLUGIN_PATH=''
     $env:QT_QPA_PLATFORM_PLUGIN_PATH=''
-    $proc=Start-Process -FilePath "$q/build-static/PineNote.exe" -WindowStyle Hidden -PassThru -Wait
+    $proc=Start-Process -FilePath $target -WindowStyle Hidden -PassThru -Wait
     if($proc.ExitCode -ne 0){throw "验收失败 $($proc.ExitCode)"}
     Write-Output 'EDITOR CHECK PASS'
 }

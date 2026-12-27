@@ -167,6 +167,9 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
      */
     void Wrap(const QString &_strLeft,const QString &_strRight)
     { // 开始处理
+        if (m_pPaper->m_bComposing||m_pPaper->m_pLanguage) {
+            return;
+        }
         ToggleFormat(*m_pPaper,_strLeft,_strRight);
         syncFormatButtons(); ///< 六种格式统一开关
     } // 结束当前作用域
@@ -224,6 +227,8 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
     }
 
     int activeHeading=-1;
+    int formatStart=-1;
+    int formatEnd=-1;
     void showHeading(int level) {
         m_mapActions.value("标题")->setChecked(level!=0);
         if (level==activeHeading) {
@@ -234,7 +239,9 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
 
         action->setToolTip(level?QString("取消 %1 级标题，点击箭头切换级别").arg(level):"设为二级标题，点击箭头选择级别");
         for (auto entry:action->menu()->actions()) {
-            entry->setChecked(entry->data().toInt()==level);
+            if (entry->isCheckable()) {
+                entry->setChecked(entry->data().toInt()==level);
+            }
         }
         // 右下角的数字与当前标题级别一致，未选中时指示默认操作。
         static const QStringList digits={".+.++..+..+.+++","+++..+++++..+++","+++..++++..++++","+.++.++++..+..+","++++..+++..++++","++++..++++.++++"};
@@ -257,6 +264,11 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         if (!block.isValid()) {
             return;
         }
+        formatStart=start;
+        formatEnd=cursor.selectionEnd();
+        if (auto table=m_mapActions.value("表格")) {
+            table->setChecked(TableEditing::row(block)!=nullptr);
+        }
         if (block.length()>4097) {
             showHeading(0);
             for (const QString &name:QStringList{"标题","引用","加粗","斜体","行内代码","代码块"}) {
@@ -268,23 +280,24 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         const int first=start-block.position();
         const int last=cursor.selectionEnd()-block.position();
         const bool fenced=!m_bPlain&&(block.userState()>0||block.previous().userState()>0);
-        const QString prefix=text.left(12).trimmed();
+        const auto prefix=QStringView(text).left(12).trimmed();
         static const QRegularExpression heading("^ {0,3}(#{1,6})(?:\\s|$)");
-        showHeading(fenced?0:int(heading.match(text.left(12)).captured(1).size()));
+        showHeading(!fenced&&prefix.startsWith('#')?int(heading.match(text.left(12)).captured(1).size()):0);
         m_mapActions.value("引用")->setChecked(!fenced&&prefix.startsWith('>'));
         m_mapActions.value("代码块")->setChecked(fenced);
         bool bold=false,italic=false,code=false;
-        if (!fenced && text.size()<=4096 && last<=text.size()) {
+        if (!fenced&&last<=text.size()&&mayHaveInlineMarkup(text)) {
+            const QStringView source(text);
             const auto surrounded=[&](const QString &mark) {
-                return first>=mark.size() && text.sliced(first-mark.size(),mark.size())==mark
-                    && text.mid(last,mark.size())==mark;
+                return first>=mark.size()&&source.sliced(first-mark.size(),mark.size())==mark
+                    &&source.mid(last,mark.size())==mark;
             };
             const QString tick(QChar(96));
             bold=surrounded("**");
             italic=surrounded("*")&&(!bold||surrounded("***"));
             code=surrounded(tick);
             if (!code&&!bold&&!italic) {
-                const auto marker=inlineAt(text,first,last).captured(1);
+                const auto marker=m_pPaper->m_pSyntax->markerAt(block,text,first,last);
                 code=marker.startsWith(tick);
                 bold=isStrong(marker);
                 italic=isEmphasis(marker);
@@ -295,45 +308,120 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         m_mapActions.value("行内代码")->setChecked(code);
     }
 
-    void BindKeys()
-    { // 开始处理
-        for (int n=0;n<m_objPrefs.m_lstCommands.size();++n) ///< 使用同一键序表
-        { // 开始处理
-            const auto c_strName=m_objPrefs.m_lstCommands[n]; ///< 命令名
-            auto *pAction=m_mapActions.value(c_strName); ///< 取得动作
-            if (pAction==nullptr) ///< 无对应动作
-            { // 开始处理
-                continue; ///< 跳过
-            } // 结束当前作用域
-            pAction->setShortcut(QKeySequence::fromString(m_objPrefs.m_lstKeys[n],QKeySequence::PortableText)); ///< 键盘布局无关
-            pAction->setToolTip(c_strName+"  "+m_objPrefs.m_lstKeys[n]); ///< 同步快捷提示
-        } // 结束当前作用域
-    } // 结束当前作用域
+    void BindKeys() {
+        const auto &items=editorShortcuts();
+        for (int i=0;i<items.size();++i) {
+            const auto &item=items.at(i);
+            auto action=m_mapActions.value(item.name);
+            if (!action) {
+                continue;
+            }
+            // 排版键只对正文有效，聊天、搜索和语言输入框保留各自的按键。
+            QWidget *target=item.editorOnly?static_cast<QWidget*>(m_pPaper):static_cast<QWidget*>(this);
+            if (!target->actions().contains(action)) {
+                target->addAction(action);
+            }
+            action->setShortcutContext(item.editorOnly?Qt::WidgetShortcut:Qt::WindowShortcut);
+            action->setShortcut(QKeySequence::fromString(m_objPrefs.m_lstKeys[i],QKeySequence::PortableText));
+            action->setAutoRepeat(false);
+            const auto key=action->shortcut().toString(QKeySequence::NativeText);
+            auto tip=item.name;
+            if (!key.isEmpty()) {
+                tip+="   "+key;
+            }
+            if (item.name=="表格") {
+                tip+="\n插入 3 列 3 行，或将选中的制表符文本转换成表格\n"+TableEditing::shortcutHelp();
+            } else if (item.name=="导出长图") {
+                tip+="\nPNG / JPEG";
+            }
+            action->setToolTip(tip);
+        }
+        m_pSidebar->setSettingsTip(m_mapActions.value("设置")->toolTip()+"\n"+m_mapActions.value("快捷键")->toolTip());
+    }
+
+    void setupEditingActions(QMenu *headings) {
+        auto command=[this](const QString &name,QMenu *menu,const std::function<void()> &fn) {
+            auto action=menu?menu->addAction(name):new QAction(name,this);
+            m_mapActions.insert(name,action);
+            connect(action,&QAction::triggered,this,fn);
+            return action;
+        };
+        auto split=[this](QAction *action,QMenu *menu) {
+            action->setMenu(menu);
+            if (auto button=qobject_cast<QToolButton*>(m_pTools->widgetForAction(action))) {
+                button->setObjectName("splitButton");
+                button->setPopupMode(QToolButton::MenuButtonPopup);
+            }
+        };
+        headings->addSeparator();
+        auto paragraph=command("正文",headings,[this] {
+            formatRows(*m_pPaper,{});
+            syncFormatButtons();
+        });
+        paragraph->setCheckable(true);
+        paragraph->setData(0);
+        for (int direction:{1,-1}) {
+            command(direction>0?"加深一级":"减浅一级",headings,[this,direction] {
+                formatRows(*m_pPaper,{},direction);
+                syncFormatButtons();
+            });
+        }
+        auto more=new QMenu(m_pTools);
+        command("有序列表",more,[this] { Wrap("1. ",{}); });
+        command("无序列表",more,[this] { Wrap("- ",{}); });
+        command("任务列表",more,[this] { Wrap("- [ ] ",{}); });
+        more->addSeparator();
+        command("删除线",more,[this] { Wrap("~~","~~"); });
+        command("插入链接",more,[this] { insertMarkdownLink(*m_pPaper); });
+        split(m_mapActions.value("引用"),more);
+        auto insert=[this](int columns,int rows) {
+            const auto hint=TableEditing::insert(*m_pPaper,columns,rows);
+            if (!hint.isEmpty()) {
+                statusBar()->showMessage(hint,4000);
+            }
+            syncFormatButtons();
+        };
+        auto table=Action("表格",{},[insert] { insert(3,3); });
+        table->setCheckable(true);
+        auto sizes=new QMenu(m_pTools);
+        for (int width:{2,3,4,5}) {
+            auto option=sizes->addAction(QString("%1 列 × 3 行").arg(width));
+            connect(option,&QAction::triggered,this,[insert,width] { insert(width,3); });
+        }
+        split(table,sizes);
+        command("切换侧栏",nullptr,[this] { m_pSidebar->togglePanel(); });
+        command("设置",nullptr,[this] { Settings(); });
+        command("快捷键",nullptr,[this] { Settings(true); });
+    }
 
     /**
      * @brief 打开设置并提交有效草稿
      * @return 无
      * @note 打开设置并提交有效草稿
      */
-    void Settings()
+    void Settings(bool keyboard=false)
     { // 开始处理
-        OptionsDialog objDialog(m_objPrefs,m_objTheme,this); ///< 局部编辑
-        if (objDialog.exec()!=QDialog::Accepted) ///< 取消时不改变状态
-        { // 开始处理
-            return; ///< 保留原值
-        } // 结束当前作用域
+        m_pPaper->commitPendingInput();
         const auto previous=m_objPrefs;
-        const bool previousPlain=m_bPlain;
-        m_objPrefs=objDialog.Result(); ///< 应用持久化配置
+        {
+            OptionsDialog dialog(m_objPrefs,m_objTheme,this);
+            if (keyboard) {
+                dialog.showShortcuts();
+            }
+            if (dialog.exec()!=QDialog::Accepted) {
+                return;
+            }
+            m_objPrefs=dialog.Result();
+        }
+        // 先销毁设置窗口，避免全局换肤再为刚才的预览和键位控件排版。
         if (previous.m_bRemember!=m_objPrefs.m_bRemember||previous.m_bPresence!=m_objPrefs.m_bPresence||
             previous.m_bAlerts!=m_objPrefs.m_bAlerts) {
             social->settingsChanged(previous);
         }
         const QSignalBlocker c_objLock(m_pThemes); ///< 避免重复调用主题切换
         m_pThemes->setCurrentIndex(m_objPrefs.m_nTheme); ///< 同步主题控件
-        if (previous.m_nMargin!=m_objPrefs.m_nMargin) {
-            m_pArea->SetMargin(m_objPrefs.m_nMargin);
-        }
+        const bool previousPlain=m_bPlain;
+        const bool marginChanged=previous.m_nMargin!=m_objPrefs.m_nMargin;
         if (m_bAutomatic&&previous.m_bFast!=m_objPrefs.m_bFast) ///< 已按规则进入源码模式
         { // 开始处理
             m_bPlain=m_objPrefs.m_bFast; ///< 随偏好切换
@@ -345,21 +433,35 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         // 非外观设置不触发全局换肤或全文高亮。
         const bool themeChanged=previous.m_nTheme!=m_objPrefs.m_nTheme;
         const bool textChanged=previousPlain!=m_bPlain||previous.m_bLiteral!=m_objPrefs.m_bLiteral||
-            previous.sizes.mid(0,8)!=m_objPrefs.sizes.mid(0,8);
+            previous.faces!=m_objPrefs.faces||previous.sizes.mid(0,8)!=m_objPrefs.sizes.mid(0,8);
         const bool spacingChanged=previous.sizes[8]!=m_objPrefs.sizes[8];
-        if (themeChanged||textChanged||spacingChanged) {
-            m_pPaper->setUpdatesEnabled(false);
-            m_pPaper->m_pSyntax->sizes=m_objPrefs.sizes;
-            if (themeChanged) {
-                ApplyTheme(m_objPrefs.m_nTheme);
-            } else if (textChanged) {
-                m_pPaper->Mode(m_bPlain,m_objPrefs.m_bLiteral);
-                m_objDelay.start();
+        const bool batch=themeChanged||spacingChanged||marginChanged;
+        if (batch||textChanged) {
+            auto apply=[&] {
+                if (marginChanged) {
+                    m_pArea->SetMargin(m_objPrefs.m_nMargin);
+                }
+                m_pPaper->m_pSyntax->sizes=m_objPrefs.sizes;
+                m_pPaper->m_pSyntax->faces=m_objPrefs.faces;
+                if (themeChanged) {
+                    ApplyTheme(m_objPrefs.m_nTheme);
+                } else if (textChanged) {
+                    m_pPaper->Mode(m_bPlain,m_objPrefs.m_bLiteral);
+                    if (!previousPlain||!m_bPlain) {
+                        syncFormatButtons();
+                        m_objDelay.start();
+                    }
+                }
+                if (spacingChanged) {
+                    m_pPaper->applyLeading();
+                }
+            };
+            if (batch) {
+                m_pPaper->relayout(apply);
+            } else {
+                // 单独修改字体时，由编辑器按当前显示模式决定是否需要重排。
+                apply();
             }
-            if (spacingChanged) {
-                m_pPaper->applyLeading();
-            }
-            m_pPaper->setUpdatesEnabled(true);
         }
         m_pPaper->setFocus();
     } // 结束当前作用域
@@ -402,6 +504,7 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
     void ApplyTheme(int _nIndex)
     { // 开始处理
         m_pPaper->m_pSyntax->sizes=m_objPrefs.sizes;
+        m_pPaper->m_pSyntax->faces=m_objPrefs.faces;
         m_objTheme.Apply(_nIndex); ///< 重新配色
         m_pSidebar->Recolor(m_objTheme);
         if (auto account=m_pTools->findChild<QPushButton*>("account")) {
@@ -411,7 +514,9 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         } ///< 切换色板
         for (auto it=m_mapActions.cbegin();it!=m_mapActions.cend();++it) ///< 同步像素按钮
         { // 开始处理
-            it.value()->setIcon(QIcon(new PixelIcon(m_objTheme.m_mapSprites.value(it.key()),m_objTheme.m_clrInk,m_objTheme.m_clrAccent)));
+            if (m_objTheme.m_mapSprites.contains(it.key())) {
+                it.value()->setIcon(QIcon(new PixelIcon(m_objTheme.m_mapSprites.value(it.key()),m_objTheme.m_clrInk,m_objTheme.m_clrAccent)));
+            }
         } // 结束当前作用域
         m_pPaper->Mode(m_bPlain,m_objPrefs.m_bLiteral); ///< 重新着色
         activeHeading=-1;
@@ -440,8 +545,7 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
             return; ///< 避免无用遍历
         } // 结束当前作用域
 
-        static const QRegularExpression s_reFence("^\\s*(~{3,}|\\x60{3,})"); ///< 源码模式可独立识别
-        QString strFence; ///< 围栏起点
+        int fenceState=0;
         QSet<QPair<QString,int>> folded;
         QHash<QString,int> occurrences;
         if (!resetFolds) {
@@ -463,21 +567,21 @@ class Window : public QMainWindow ///< 主窗口统一管理笔记和视图
         int nCount=0; ///< 标题数量
         for (auto objBlock=pDoc->begin();objBlock.isValid();objBlock=objBlock.next()) ///< 顺序扫描
         { // 开始处理
-            const auto c_strLine=objBlock.text(); ///< 当前行
+            if (!OutlineIndex::possibleMarker(objBlock)) {
+                continue;
+            }
+            const auto c_strLine=objBlock.text();
             if (OutlineIndex::isMarker(c_strLine)) ///< 下一次删除标记也需更新
             { // 开始处理
                 outline.addMarker(objBlock.blockNumber()); ///< 保存结构候选行
             } // 结束当前作用域
-            if (!strFence.isEmpty()) ///< 跳过代码示例
-            { // 开始处理
-                const auto c_strTrim=c_strLine.trimmed(); ///< 闭合行
-                if (c_strTrim.size()>=strFence.size()&&c_strTrim==QString(c_strTrim.size(),strFence.front())) ///< 相同标记
-                { // 开始处理
-                    strFence.clear(); ///< 离开围栏
-                } // 结束当前作用域
-                continue; ///< 不将示例纳入大纲
-            } // 结束当前作用域
-            strFence=s_reFence.match(c_strLine).captured(1); ///< 检测开始行
+            if (fenceState) {
+                if (CodeFence::closing(c_strLine,fenceState)) {
+                    fenceState=0;
+                }
+                continue;
+            }
+            fenceState=CodeFence::opening(c_strLine);
             const auto c_objTitle=OutlineIndex::titlePattern().match(c_strLine); ///< 获取层级
             if (!c_objTitle.hasMatch()) ///< 普通行
             { // 开始处理
@@ -659,7 +763,7 @@ public: ///< 对外接口
         auto watcher=new QFutureWatcher<NoteReadResult>(this);
         opening=watcher;
         stopOpening->setEnabled(true);
-        const int revision=m_pPaper->document()->revision();
+        const bool alreadyModified=m_pPaper->document()->isModified();
         auto progress=[this,watcher,fullPath]() {
             if (watcher!=opening) {
                 return;
@@ -673,7 +777,7 @@ public: ///< 对外接口
             progress();
             connect(watcher,&QFutureWatcherBase::progressValueChanged,this,progress);
         });
-        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,fullPath,revision]() {
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,fullPath,alreadyModified]() {
             watcher->deleteLater();
             if (opening!=watcher) {
                 return;
@@ -688,7 +792,8 @@ public: ///< 对外接口
                 return;
             }
             // 读取期间用户继续写作时保留新内容，绝不把迟到的结果套在当前文档上。
-            if (m_pPaper->m_bComposing||m_pPaper->m_pLanguage||revision!=m_pPaper->document()->revision()) {
+            if (m_pPaper->m_bComposing||m_pPaper->m_pLanguage||
+                (!alreadyModified&&m_pPaper->document()->isModified())) {
                 statusBar()->showMessage("当前笔记有新的编辑，已取消打开其他文件。",3500);
                 return;
             }
@@ -853,18 +958,27 @@ public: ///< 对外接口
         for (const auto &item:c_lstFormats) {
             m_mapActions.value(item[0])->setCheckable(true);
         }
-        connect(m_pPaper,&QTextEdit::cursorPositionChanged,this,&Window::syncFormatButtons);
-        connect(m_pPaper,&QTextEdit::selectionChanged,this,&Window::syncFormatButtons);
+        // 同一次拖选会同时发出光标和选区信号，状态只计算一次。
+        auto checkFormat=[this] {
+            const auto cursor=m_pPaper->textCursor();
+            if (formatStart!=cursor.selectionStart()||formatEnd!=cursor.selectionEnd()) {
+                syncFormatButtons();
+            }
+        };
+        connect(m_pPaper,&QTextEdit::cursorPositionChanged,this,checkFormat);
+        connect(m_pPaper,&QTextEdit::selectionChanged,this,checkFormat);
         auto headingAction=m_mapActions.value("标题");
         auto headingMenu=new QMenu(m_pTools);
         for (int level=1;level<=6;++level) {
             auto entry=headingMenu->addAction(QString("H%1     %2级标题").arg(level).arg(QString("一二三四五六")[level-1]));
+            m_mapActions.insert(QString("一二三四五六").mid(level-1,1)+"级标题",entry);
             entry->setData(level);
             entry->setCheckable(true);
             connect(entry,&QAction::triggered,this,[this,level]() {
                 Wrap(QString(level,'#')+" ",{});
             });
         }
+        setupEditingActions(headingMenu);
         headingAction->setMenu(headingMenu);
         if (auto button=qobject_cast<QToolButton*>(m_pTools->widgetForAction(headingAction))) {
             button->setObjectName("headingButton");
@@ -873,6 +987,7 @@ public: ///< 对外接口
         m_pTools->addSeparator();
         auto *pMode=Action("源码 / 高亮",{},[this]() ///< 切换模式
         { // 开始处理
+            m_pPaper->commitPendingInput();
             m_bAutomatic=false; ///< 显式选择优先于自动规则
             m_bPlain=!m_bPlain; ///< 更新状态
             m_pPaper->Mode(m_bPlain,m_objPrefs.m_bLiteral); ///< 无损切换
@@ -900,7 +1015,17 @@ public: ///< 对外接口
                 statusBar()->showMessage("无法保存主题",3000); ///< 提示
             } // 结束当前作用域
         }); // 结束当前作用域
-        connect(m_pPaper->document(),&QTextDocument::contentsChange,this,[this](int position,int,int added) {
+        connect(m_pPaper->document(),&QTextDocument::contentsChange,this,[this](int position,int removed,int added) {
+            if (m_pPaper->updatingFormats||(!removed&&!added)) {
+                return;
+            }
+            // 真实编辑立即取消后台读取，包括字数相同的替换。Qt 文档版本号也会随重新高亮增加。
+            if (opening) {
+                cancelOpen();
+                statusBar()->showMessage("当前笔记有新的编辑，已取消打开其他文件。",3500);
+            }
+            // Delete 或撤销可能只改动右侧标记，不移动光标。
+            formatStart=-1;
             if (!m_bDirtyOutline) {
                 m_bDirtyOutline=!outline.update(m_pPaper->document(),position,added,m_pPaper->m_bComposing);
             }
@@ -913,8 +1038,13 @@ public: ///< 对外接口
         m_objDelay.setSingleShot(true); ///< 避免重复刷新
         m_objDelay.setInterval(160); ///< 合并输入
         connect(&m_objDelay,&QTimer::timeout,this,&Window::Refresh); ///< 延迟刷新
-        connect(m_pPaper,&QTextEdit::textChanged,this,[this]() ///< 文本变化
-        { // 开始处理
+        connect(m_pPaper,&QTextEdit::textChanged,this,[this,checkFormat]() {
+            if (m_pPaper->updatingFormats) {
+                return;
+            }
+            if (m_pPaper->document()->isLayoutEnabled()) {
+                checkFormat();
+            }
             m_objDelay.start(); ///< 重新计时
         }); // 结束当前作用域
         connect(m_pOutline,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *_pItem,int) ///< 跳到标题

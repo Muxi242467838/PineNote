@@ -2,7 +2,7 @@
 
 **Local Markdown, ready to share.** Open a single Windows executable and write offline in ordinary UTF-8 files. Save with `Ctrl + S`, copy a long image into chat, print a PDF or keep editing a DOCX. The interface is in Chinese.
 
-[Download Qt preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.27) · [Stable v1.1.1](#stable-winforms-client) · [中文](README.md)
+[Download Qt preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28) · [Stable v1.1.1](#stable-winforms-client) · [中文](README.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -13,7 +13,7 @@
 
 [Download the 40-second film with music · 1080p · optional English subtitles](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [Qt client](PineNoteQt) · [Build and relink](PineNoteQt/BUILD.md)
 
-## Qt preview
+## Qt preview · 2026-12-28
 
 Move the cursor into a passage to reveal its Markdown markers. Move away to read formatted paragraphs, tasks and code. The pixel toolbar tracks the heading level and highlights active formatting. Press bold, italic or inline code again to turn it off.
 
@@ -24,8 +24,12 @@ Open the [example note](docs/examples/reading-club.md) in PineNote, select **听
 ### Write and share
 
 - Jump through a collapsible outline or search local files. Press Esc to cancel a background file load. Large notes can open in source mode.
-- Pick any of six heading levels and set sizes separately for headings, body text and code. Adjust margins, line spacing and keyboard shortcuts.
+- Search installed fonts by Chinese or English name. Choose separate fonts for body text, headings and code, adjust H1–H6 sizes independently and preview changes as you type.
 - Copy a rendered note directly to the clipboard or export PNG, JPEG, paginated A4 PDF or editable DOCX. Long images are limited to 16,000 rendered pixels in height.
+
+**Try the keyboard.** Use `Ctrl+1` through `Ctrl+6` for headings, `Ctrl+0` for body text, `Ctrl+Shift+K` for a code block and `Ctrl+T` for a table. In a table, move with `Tab` or `Shift+Tab` and add a row with `Ctrl+Enter`. Press `F1` to search and remap 31 commands. Conflicts appear as you edit.
+
+Large notes in source mode render the first screen first. Editing a line only reflows the affected paragraphs. Switching views keeps your reading position.
 
 <details>
 <summary>See the theme picker, font settings and night mode</summary>
@@ -37,6 +41,8 @@ Open the [example note](docs/examples/reading-club.md) in PineNote, select **听
 | ![Seven color schemes](docs/ui/settings.png) | ![Dark settings](docs/ui/dark.png) |
 | **Typography** | **Night editor** |
 | ![Heading, body and code sizes](docs/ui/type.png) | ![Dark syntax colors](docs/ui/night.png) |
+| **Shortcut search** | **Conflicts on smaller screens** |
+| ![Keyboard shortcuts](docs/ui/shortcuts.png) | ![Conflicting heading shortcuts in a narrow window](docs/ui/key-warning.png) |
 
 </details>
 

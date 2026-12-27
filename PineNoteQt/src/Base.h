@@ -9,6 +9,7 @@
  */
 #ifndef _PINENOTE_BASE_H_ // 防止重复包含
 #define _PINENOTE_BASE_H_ ///< 头文件保护
+#include "DesktopPlatform.h"
 #include <QtWidgets> // 引入<QtWidgets>接口
 #include <QtNetwork> // 引入<QtNetwork>接口
 #include <QtSql> // 引入<QtSql>接口
@@ -122,7 +123,7 @@ public: ///< 颜色供组件读取
             m_mapSprites.insert(strIcon.section('=',0,0),strIcon.section('=',1).trimmed()); ///< 保存图标
         } // 结束当前作用域
         const QString c_strSheet=QString::fromUtf8(R"CSS(
-            QWidget { background:%1; color:%3; font: 10.5pt "Microsoft YaHei UI"; }
+            QWidget { background:%1; color:%3; font: 10.5pt "%8"; }
             QMainWindow, QDialog, QMessageBox {background:%1;}
             QWidget#panel, QWidget#panel QLabel, QStackedWidget#sidePages, QStackedWidget#sidePages > QWidget,QStackedWidget#sidePages QLabel, QListView, QTreeWidget, QListWidget, QTabBar::tab, QToolButton, QPushButton {background:%2;}
             QTreeWidget,QListView,QListWidget,QTextEdit,QTextBrowser,QScrollArea {border:0; outline:none;}
@@ -160,16 +161,16 @@ public: ///< 颜色供组件读取
             QStatusBar QLabel {background:%2;padding:5px;}
             QWidget#titleStrip,QWidget#titleStrip QLabel {background:%2;}
             QWidget#titleStrip QLabel#brand {font-weight:700;color:%5;font-size:11pt;}
-            QWidget#titleStrip QToolButton {background:transparent;padding:0;margin:0;border-radius:6px;font:14pt "Segoe UI";}
+            QWidget#titleStrip QToolButton {background:transparent;padding:0;margin:0;border-radius:6px;font:14pt "%9";}
             QWidget#titleStrip QToolButton:hover {background:%7;}
             QWidget#titleStrip QToolButton#closeWindow:hover {background:#c44747;color:white;}
             QToolBar QToolButton {border-radius:7px;min-width:36px;max-width:36px;min-height:34px;max-height:34px;}
             QToolBar QToolButton:hover,QToolBar QToolButton:checked {background:%7;border-bottom:2px solid %5;}
             QToolBar QToolButton:pressed {background:%7;padding-top:3px;border:0;}
             QTextEdit {selection-background-color:%5;selection-color:%1;}
-            QToolBar QToolButton#headingButton {padding-right:14px;}
-            QToolButton#headingButton::menu-button {width:14px;border:0;border-left:1px solid %6;border-top-right-radius:6px;border-bottom-right-radius:6px;}
-            QToolButton#headingButton::menu-button:hover {background:%7;}
+            QToolBar QToolButton#headingButton,QToolBar QToolButton#splitButton {padding-right:14px;}
+            QToolButton#headingButton::menu-button,QToolButton#splitButton::menu-button {width:14px;border:0;border-left:1px solid %6;border-top-right-radius:6px;border-bottom-right-radius:6px;}
+            QToolButton#headingButton::menu-button:hover,QToolButton#splitButton::menu-button:hover {background:%7;}
             QMenu {background:%1;color:%3;padding:5px;border:1px solid %4;}
             QMenu::item {padding:7px 20px 7px 26px;border-radius:5px;}
             QMenu::item:selected {background:%7;color:%5;}
@@ -189,18 +190,44 @@ public: ///< 颜色供组件读取
             QFrame#settingsShell QSpinBox,QFrame#settingsShell QComboBox,QFrame#settingsShell QLineEdit {border:1px solid %6;border-radius:7px;background:%2;padding:6px 10px;min-height:19px;}
             QFrame#settingsShell QSpinBox:focus,QFrame#settingsShell QComboBox:focus {border-color:%5;}
             QFrame#settingsShell QPushButton {min-height:23px;padding:6px 16px;}
-            QFrame#settingsShell QToolButton#themeChoice {background:%2;border-radius:8px;border:1px solid transparent;padding:6px 1px;margin:0;}
-            QFrame#settingsShell QToolButton#themeChoice:hover {background:%7;border-color:%4;}
-            QFrame#settingsShell QToolButton#themeChoice:checked {background:%7;color:%5;border:1px solid %5;font-weight:bold;}
-            QFrame#settingsShell QPushButton#prefToggle {text-align:left;padding:7px 12px;background:%2;border:1px solid transparent;border-radius:8px;}
-            QFrame#settingsShell QPushButton#prefToggle:hover {background:%7;}
-            QFrame#settingsShell QPushButton#prefToggle:focus {border-color:%5;}
+            QFrame#settingsShell QLabel#shortcutGroup {font-weight:bold;color:%5;padding:6px 0 3px;border-bottom:1px solid %6;}
+            QFrame#settingsShell QLabel#shortcutHint {font-size:10pt;color:%5;}
+            QFrame#settingsShell QScrollArea#shortcutScroll {border:0;background:%1;}
+            QFrame#settingsShell QKeySequenceEdit {border:0;background:transparent;padding:0;}
+            QFrame#settingsShell QKeySequenceEdit QLineEdit {font-size:10pt;padding:3px 8px;min-height:19px;background:%2;border:1px solid transparent;border-bottom:2px solid %6;}
+            QFrame#settingsShell QKeySequenceEdit QLineEdit:hover {border-color:%4;background:%7;}
+            QFrame#settingsShell QKeySequenceEdit QLineEdit:focus {border-color:%5;background:%7;color:%5;}
+            QFrame#settingsShell QKeySequenceEdit QLineEdit[issue="true"] {border-color:%10;color:%10;}
+            QFrame#settingsShell QLabel#shortcutHint[issue="true"] {color:%10;}
+            QFrame#settingsShell QToolButton#settingsClose {background:transparent;color:%3;margin:0;padding:0;font-size:14pt;border-radius:6px;}
+            QFrame#settingsShell QToolButton#settingsClose:hover {background:%6;color:%5;}
+            QFrame#settingsShell QLabel#stepIndex {background:%6;color:%5;border-radius:6px;font-size:10pt;font-weight:bold;}
+            QFrame#settingsShell QLabel#stepDetail {font-size:10pt;}
+            QFrame#settingsShell QPushButton#legacyOptions {font-size:10pt;text-align:left;color:%5;padding:6px 14px;}
+            QFrame#settingsShell QLineEdit:focus {border-color:%5;}
+            QFrame#settingsShell QLabel#settingsHint {font-size:9.5pt;color:%5;}
+            QFrame#settingsShell QLabel#fieldLabel {font-weight:600;color:%3;}
+            QFrame#settingsShell QLabel#settingsMessage {font-size:9.5pt;color:%5;}
+            QFrame#settingsShell QScrollArea#settingsScroll {border:0;background:%1;}
+            QFrame#settingsShell QComboBox {min-height:20px;padding:6px 22px 6px 9px;}
+            QFrame#settingsShell QComboBox:hover {border-color:%4;}
+            QFrame#fontPicker QListView#fontList {background:%1;border:0;outline:0;}
+            QFrame#fontPicker QLineEdit#fontSearch {background:%2;border:1px solid %5;border-radius:6px;font-size:10pt;padding:5px 8px;}
+            QFrame#settingsShell QWidget#stepControl {background:%2;border:1px solid %6;border-radius:8px;}
+            QFrame#settingsShell QWidget#stepControl QSpinBox {font-size:10pt;min-height:23px;padding:1px;margin:0;border:1px solid transparent;border-radius:5px;}
+            QFrame#settingsShell QWidget#stepControl QSpinBox:focus {background:%1;border-color:%5;}
+            QFrame#settingsShell QWidget#stepControl QSpinBox QLineEdit {background:transparent;padding:0;margin:0;border:0;}
+            QFrame#settingsShell QFrame#previewSheet {background:%1;border:1px solid %6;border-radius:9px;}
+            QWidget#previewTitle,QWidget#previewTitle QLabel {background:%2;color:%5;font-weight:600;border-top-left-radius:8px;border-top-right-radius:8px;}
+            QFrame#settingsShell QPushButton#resetTypography {color:%5;padding:3px 12px;min-height:22px;font-size:10pt;}
             QFrame#settingsShell QPushButton#primary {background:%5;color:%1;border-radius:7px;font-weight:bold;padding:6px 22px;}
             QFrame#settingsShell QPushButton#primary:hover {background:%3;}
-            QToolButton#stepper {color:%5;background:%2;padding:0;margin:0;border-radius:6px;font:14pt "Segoe UI";}
-            QToolButton#stepper:hover {background:%7;}
+            QToolButton#stepper {color:%5;background:transparent;padding:0;margin:0;border-radius:6px;font:14pt "%9";}
+            QToolButton#stepper:hover,QToolButton#stepper:focus {background:%7;}
+            QToolButton#stepper:disabled {background:transparent;color:%4;}
+            QLabel#sampleFocus {font-size:9.5pt;}
             QToolButton#stepper:pressed {background:%5;color:%1;}
-            QLabel#typePreview {background:%2;color:%5;padding:8px 16px;border-radius:10px;}
+            QTextEdit#typePreview {background:%1;color:%3;border:0;border-radius:8px;}
             QFrame#socialShell {background:%1;border:1px solid %4;border-radius:14px;}
             QFrame#socialShell QLabel#socialHeading {font-weight:bold;color:%5;font-size:13pt;}
             QFrame#socialShell QToolButton {font-size:14pt;padding:0;}
@@ -232,7 +259,9 @@ public: ///< 颜色供组件读取
             QFrame#socialShell QPushButton#primary:disabled {background:%6;color:%4;}
             QFrame#notificationDot {background:#e16251;border:1px solid %1;border-radius:4px;}
             QToolTip {color:%3;background:%2;border:1px solid %4;}
-        )CSS").arg(m_clrPaper.name(),m_clrPanel.name(),m_clrInk.name(),m_clrMuted.name(),m_clrAccent.name(),m_clrShade.name(),QString("rgba(%1,%2,%3,52)").arg(m_clrAccent.red()).arg(m_clrAccent.green()).arg(m_clrAccent.blue())); ///< 为原生控件统一主题
+        )CSS").arg(m_clrPaper.name(),m_clrPanel.name(),m_clrInk.name(),m_clrMuted.name(),m_clrAccent.name(),m_clrShade.name(),QString("rgba(%1,%2,%3,52)").arg(m_clrAccent.red()).arg(m_clrAccent.green()).arg(m_clrAccent.blue()),
+            DesktopPlatform::defaults().textFont,DesktopPlatform::defaults().controlFont,
+            QString(m_clrPaper.lightness()<128?"#ffad98":"#ae442c")); ///< 为原生控件统一主题
         if (preview) {
             preview->setStyleSheet(c_strSheet);
             return;

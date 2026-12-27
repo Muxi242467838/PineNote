@@ -10,9 +10,39 @@
 #ifndef _PINENOTE_EDITOR_H_ // 防止重复包含
 #define _PINENOTE_EDITOR_H_ ///< 头文件保护
 #include <QtCore/private/qzipreader_p.h>
+inline void DrainEvents(int);
+#include "EditingChecks.h"
+#include "SessionChecks.h"
+#include "TypographyChecks.h"
+#include "UiTiming.h"
+#include "PaintChecks.h"
+#include "CompositionChecks.h"
+#include "LiveSettings.h"
+#include "SourceChecks.h"
 
 inline int checkExports(Paper &source) {
     auto &theme=source.m_pSyntax->m_objTheme;
+    // 第一行也要直接按最终样式渲染，与强制重新高亮后的画面逐像素比较。
+    Paper flat(theme,nullptr);
+    flat.setReadOnly(true);
+    flat.setFocusPolicy(Qt::NoFocus);
+    flat.setCursorWidth(0);
+    flat.setAttribute(Qt::WA_DontShowOnScreen);
+    flat.resize(800,550);
+    flat.show();
+    const QStringList samples{"~~~cpp\nint x = 2;\n~~~\n\n# 正文\n- [ ] 记录\n","# 风经过松林\n\n**准备**",
+                              "- [x] 完成\n- [ ] 整理","| 位置 | 景色 |\n| --- | --- |\n| 山谷 | 晨雾 |"};
+    for (const auto &text:samples) {
+        flat.loadNote(text,false,false);
+        auto rendered=flat.viewport()->grab().toImage();
+        if (flat.m_pSyntax->m_nCaret!=-1||rendered.isNull()) {
+            return 326;
+        }
+        flat.m_pSyntax->rehighlight();
+        if (flat.viewport()->grab().toImage()!=rendered) {
+            return 327;
+        }
+    }
     const auto initial=source.toPlainText();
     const auto cursor=source.textCursor();
     const auto changed=source.document()->isModified();
@@ -88,6 +118,9 @@ inline int CheckLocalUsers()
     if (!savedLogin.remember()||!resumed.restore()||returning.m_iUser!=objOne.m_iUser||
         !resumed.forget()||resumed.restore()) {
         return 129;
+    }
+    if (auto result=checkSessionChanges(objOne,objTwo)) {
+        return result;
     }
     const auto c_iOne=objOne.m_iUser; ///< 第一位
     const auto c_iTwo=objTwo.m_iUser; ///< 第二位
@@ -415,22 +448,133 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
         } // 结束当前作用域
     } // 结束当前作用域
     const auto c_objSaved=Preferences::Load(); ///< 暂存设置
+    if (auto issue=checkCompactSettings(_objWindow,_pPaper->m_pSyntax->m_objTheme)) {
+        return issue;
+    }
     OptionsDialog objDialog(c_objSaved,_pPaper->m_pSyntax->m_objTheme,&_objWindow); ///< 使用当前主题
     objDialog.setAttribute(Qt::WA_DontShowOnScreen); ///< 隐藏测试
-    objDialog.show(); ///< 初始化布局
+    objDialog.show();
+    QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(objDialog.windowHandle()); ///< 初始化布局
     auto *pMargin=objDialog.findChild<QSpinBox*>("margin"); ///< 边距
-    auto *pKey=objDialog.findChild<QComboBox*>("shortcut0"); ///< 保存快捷键
+    auto *pKey=objDialog.findChild<QKeySequenceEdit*>("shortcut0"); ///< 保存快捷键
     auto *pSave=objDialog.findChild<QPushButton*>("primary"); ///< 确认按钮
     auto *pList=objDialog.findChild<QListWidget*>(); ///< 导航
-    if (!pMargin||!pKey||!pSave||!pList||pList->count()!=5) ///< 页面数量
+    if (!pMargin||pKey||!pSave||!pList||pList->count()!=5||objDialog.findChild<QSpinBox*>("typeSize0")) ///< 页面数量
     { // 开始处理
         return 65; ///< 设置缺失
     } // 结束当前作用域
-    for (int n=4;n>=0;--n) ///< 逐页访问
-    { // 开始处理
-        pList->setCurrentRow(n); ///< 切换页面
+    EditorFonts selectedFonts;
+    for (int n=4;n>=0;--n)
+    {
+        pList->setCurrentRow(n);
+        DrainEvents(8);
         if (n==1) {
+            DrainEvents(35);
             objDialog.grab().save("review-type.png");
+            if (const auto issue=checkTypography(objDialog,selectedFonts)) {
+                return issue;
+            }
+        } else if (n==2) {
+            objDialog.grab().save("review-account-options.png");
+        } else if (n==4) {
+            objDialog.grab().save("review-lan-options.png");
+            auto advanced=objDialog.findChild<QPushButton*>("legacyOptions");
+            auto address=objDialog.findChild<QLineEdit*>("legacyAddress");
+            auto pin=objDialog.findChild<QLineEdit*>("legacyPin");
+            if (!advanced||!address||!pin||address->isVisible()||pin->isVisible()) {
+                return 264;
+            }
+            auto switches=objDialog.findChildren<QPushButton*>("prefToggle");
+            QList<QPushButton*> discovery;
+            for (auto button:switches) {
+                if (button->text()=="自动发现局域网好友") {
+                    discovery.append(button);
+                }
+            }
+            if (discovery.size()!=2) {
+                return 265;
+            }
+            discovery[0]->click();
+            if (discovery[0]->isChecked()==c_objSaved.m_bPresence||discovery[1]->isChecked()!=discovery[0]->isChecked()) {
+                return 266;
+            }
+            discovery[1]->click();
+            if (discovery[0]->isChecked()!=c_objSaved.m_bPresence) {
+                return 267;
+            }
+            for (auto field:{address,pin}) {
+                advanced->setChecked(true);
+                field->setText("x");
+                advanced->click();
+                pList->setCurrentRow(0);
+                pSave->click();
+                DrainEvents(10);
+                if (!objDialog.isVisible()||!advanced->isChecked()||!field->isVisible()||!field->hasFocus()||
+                    !field->hasSelectedText()||pList->currentRow()!=4||!Preferences::Load().m_strAddress.isEmpty()) {
+                    return 268;
+                }
+                field->clear();
+                if (!objDialog.findChild<QLabel*>("settingsMessage")->text().isEmpty()) {
+                    return 286;
+                }
+            }
+            objDialog.grab().save("review-advanced.png");
+            advanced->setChecked(false);
+        } else if (n==3) {
+            DrainEvents(10);
+            pKey=objDialog.findChild<QKeySequenceEdit*>("shortcut0");
+            auto search=objDialog.findChild<QLineEdit*>("shortcutSearch");
+            auto tableKey=objDialog.findChild<QKeySequenceEdit*>("shortcut16");
+            if (!pKey||!search||!tableKey||!objDialog.grab().save("review-shortcuts.png")) {
+                return 207;
+            }
+            search->setText("表格");
+            DrainEvents(5);
+            if (!tableKey->isVisible()||pKey->isVisible()||tableKey->keySequence()!=QKeySequence("Ctrl+T")) {
+                return 208;
+            }
+            search->setText("H2");
+            auto h2=objDialog.findChild<QKeySequenceEdit*>("shortcut7");
+            if (!h2||!h2->isVisible()||tableKey->isVisible()) {
+                return 214;
+            }
+            h2->setFocus();
+            if (!h2->hasFocus()) {
+                return 217;
+            }
+            QKeyEvent erase(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);
+            QApplication::sendEvent(h2,&erase);
+            if (!h2->keySequence().isEmpty()) {
+                return 215;
+            }
+            QKeyEvent restore(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+            QApplication::sendEvent(h2,&restore);
+            if (h2->keySequence()!=QKeySequence("Ctrl+2")) {
+                return 216;
+            }
+            QKeyEvent duplicate(QEvent::KeyPress,Qt::Key_1,Qt::ControlModifier);
+            QKeyEvent finish(QEvent::KeyRelease,Qt::Key_1,Qt::ControlModifier);
+            QApplication::sendEvent(h2,&duplicate);
+            QApplication::sendEvent(h2,&finish);
+            if (h2->accessibleDescription().isEmpty()||!h2->hasFocus()) {
+                return 349;
+            }
+            QApplication::sendEvent(h2,&restore);
+            if (!h2->accessibleDescription().isEmpty()||h2->keySequence()!=QKeySequence("Ctrl+2")) {
+                return 350;
+            }
+            QKeyEvent record(QEvent::KeyPress,Qt::Key_M,Qt::ControlModifier|Qt::ShiftModifier);
+            QKeyEvent release(QEvent::KeyRelease,Qt::Key_M,Qt::ControlModifier|Qt::ShiftModifier);
+            QApplication::sendEvent(h2,&record);
+            QApplication::sendEvent(h2,&release);
+            if (h2->keySequence()!=QKeySequence("Ctrl+Shift+M")) {
+                return 219;
+            }
+            QApplication::sendEvent(h2,&restore);
+            if (h2->keySequence()!=QKeySequence("Ctrl+2")) {
+                return 220;
+            }
+            search->clear();
         } else if (n==0) {
             objDialog.grab().save("review-settings.png");
         }
@@ -460,6 +604,31 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
     if (qApp->styleSheet()!=globalStyle||objDialog.styleSheet().isEmpty()) {
         return 142;
     }
+    pList->setCurrentRow(1);
+    DrainEvents(40);
+    objDialog.grab().save("review-type-dark.png");
+    if (auto font=objDialog.findChild<QComboBox*>("codeFont")) {
+        font->showPopup();
+        DrainEvents(8);
+        auto popup=font->findChild<QFrame*>("fontPicker");
+        auto list=font->findChild<QListView*>("fontList");
+        if (!popup||!list||!popup->grab().save("review-font-list-dark.png")) {
+            return 288;
+        }
+        auto item=list->model()->index(0,0);
+        list->scrollTo(item);
+        auto pos=list->visualRect(item).center();
+        auto view=list->viewport();
+        QMouseEvent down(QEvent::MouseButtonPress,pos,view->mapToGlobal(pos),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&down);
+        QMouseEvent up(QEvent::MouseButtonRelease,pos,view->mapToGlobal(pos),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&up);
+        if (popup->isVisible()||font->currentIndex()!=0) {
+            return 289;
+        }
+        font->setCurrentIndex(font->findData(selectedFonts.code));
+    }
+    pList->setCurrentRow(0);
     for (auto toggle:switches) {
         if (toggle->text().startsWith("大文件")) {
             toggle->click();
@@ -469,14 +638,20 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
     code->setValue(16);
     line->setValue(145);
     pMargin->setValue(123); ///< 修改草稿
-    pKey->setCurrentText(c_objSaved.m_lstKeys[1]); ///< 制造冲突
+    pKey->setKeySequence(QKeySequence::fromString(c_objSaved.m_lstKeys[1])); ///< 制造冲突
     pSave->click(); ///< 校验
     if (!objDialog.isVisible()||Preferences::Load().m_nMargin!=c_objSaved.m_nMargin) ///< 不可部分写入
     { // 开始处理
         return 67; ///< 冲突未阻止
     } // 结束当前作用域
-    pKey->setCurrentText(c_objSaved.m_lstKeys[0]); ///< 清除冲突
+    pKey->setKeySequence(QKeySequence::fromString(c_objSaved.m_lstKeys[0]));
+    if (!objDialog.findChild<QLabel*>("settingsMessage")->text().isEmpty()) {
+        return 290;
+    } ///< 清除冲突
     pSave->click(); ///< 正常保存
+    if (Preferences::Load().faces!=selectedFonts) {
+        return 263;
+    }
     if (Preferences::Load().m_nTheme!=4) {
         return 143;
     }
@@ -644,6 +819,8 @@ inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strD
     } // 结束当前作用域
     lstNav[0]->click(); ///< 恢复大纲
     Preferences objPrefs=Preferences::Load(); ///< 只在隔离目录读写
+    objPrefs.sizes[7]=19;
+    objPrefs.faces.body=EditorFonts::available("SimSun");
     objPrefs.m_nMargin=500; ///< 上限
     objPrefs.m_nTheme=3; ///< 丁香
     objPrefs.m_bLiteral=true; ///< 原文显示
@@ -673,6 +850,10 @@ inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strD
     { // 开始处理
         return 47; ///< 窄窗口或原文模式错误
     } // 结束当前作用域
+    if (pRestored->document()->defaultFont().pointSize()!=19||
+        pRestored->document()->defaultFont().families().first()!=objPrefs.faces.families().first()) {
+        return 325;
+    }
     bool bBound=false; ///< 保存键映射
     for (auto *pAction:objRestored.findChildren<QAction*>()) ///< 窗口真实动作
     { // 开始处理
@@ -877,6 +1058,24 @@ inline int CheckEditor(Window &_objWindow)
         pPaper->setTextCursor(pPaper->document()->find("Ctrl + S"));
         break;
     }
+    if (auto result=checkEditorKeys(_objWindow,*pPaper)) {
+        return result;
+    }
+    if (const auto result=checkLiveSettings(_objWindow,*pPaper)) {
+        return result;
+    }
+    if (const auto result=checkComposition(pPaper->m_pSyntax->m_objTheme)) {
+        return result;
+    }
+    if (const auto result=checkSourceLayout(pPaper->m_pSyntax->m_objTheme)) {
+        return result;
+    }
+    if (const auto result=checkPaintRegions(_objWindow,*pPaper)) {
+        return result;
+    }
+    pPaper->loadNote(c_strDemo,false,false);
+    pPaper->setTextCursor(pPaper->document()->find("Ctrl + S"));
+    measureUi(_objWindow,*pPaper);
     const int exportResult=checkExports(*pPaper);
     if (exportResult) {
         return exportResult;
@@ -925,6 +1124,26 @@ inline int CheckEditor(Window &_objWindow)
     pPaper->undo();
     if (pPaper->toPlainText()!=c_strDemo||pPaper->document()->isModified()) {
         return 175;
+    }
+    // 在异步打开完成前移动光标、切换标记可见性不能被当成正文修改。
+    _objWindow.Open(c_strPath);
+    pPaper->setTextCursor(pPaper->document()->find("函数名"));
+    pPaper->setTextCursor(pPaper->document()->find("写作清单"));
+    pPaper->Mode(true,false);
+    pPaper->Mode(false,false);
+    if (!awaitNote(_objWindow)||!pPaper->toPlainText().contains("表后正文")) {
+        return 335;
+    }
+    const auto loaded=pPaper->toPlainText();
+    _objWindow.Open(c_strPath);
+    auto sameLength=pPaper->document()->find("表后正文");
+    sameLength.insertText("未存条目");
+    if (_objWindow.isOpening()||!awaitNote(_objWindow)||!pPaper->toPlainText().contains("未存条目")) {
+        return 336;
+    }
+    pPaper->undo();
+    if (pPaper->toPlainText()!=loaded||pPaper->document()->isModified()) {
+        return 337;
     }
     _objWindow.Open(objDir.filePath("不存在的文件.md"));
     _objWindow.Open(c_strPath);

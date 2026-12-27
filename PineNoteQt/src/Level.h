@@ -238,7 +238,7 @@ public:
         } else {
             p.drawPixmap(badge.x()+20,badge.y()+17,Sprite(badges().value(award).trimmed(),theme.m_clrPaper,theme.m_clrPanel,4));
             p.setPen(theme.m_clrPaper);
-            p.setFont(QFont("Microsoft YaHei UI",12,QFont::Bold));
+            p.setFont(QFont(DesktopPlatform::defaults().textFont,12,QFont::Bold));
             p.drawText(badge.adjusted(64,0,-6,0),Qt::AlignVCenter,"达成成就  ·  "+label);
         }
     }

@@ -9,15 +9,26 @@
  */
 #ifndef _PINENOTE_PAPER_H_ // 防止重复包含
 #define _PINENOTE_PAPER_H_ ///< 头文件保护
-#include "Markdown.h"
-#include "DisplaySpacing.h" // 引入"Markdown.h"接口
+#include "TableEditing.h"
+#include "SourceLayout.h"
+#include <QtGui/private/qtextdocumentlayout_p.h>
+#include <QScopedValueRollback>
 
 class Paper : public QTextEdit ///< 原生文本编辑和输入法
 { // 开始处理
 public: ///< 由主窗体协调
-    Markdown *m_pSyntax; ///< 由文档托管
+    Markdown *m_pSyntax=nullptr; ///< 由文档托管
     std::function<void(int)> m_fnTyped; ///< 提交字符通知
     std::function<void()> afterComposition;
+    bool event(QEvent *event) override {
+        if (event->type()==QEvent::ShortcutOverride&&m_bComposing) {
+            event->accept();
+            return true;
+        }
+        return QTextEdit::event(event);
+    }
+
+    bool updatingFormats=false;
     bool m_bComposing=false; ///< 候选状态
     QPointer<QLineEdit> m_pLanguage; ///< 当前语言输入框
     QTextCursor m_objLabel; ///< 受文档变更跟踪的标签选区
@@ -86,7 +97,7 @@ public: ///< 由主窗体协调
         m_pSyntax=new Markdown(document(),_objTheme);
         // 撤销或重做可能恢复修改设置之前的段落格式，只校正受影响的范围。
         connect(document(),&QTextDocument::contentsChange,this,[this](int position,int,int added){
-            if (document()->isLayoutEnabled()&&added>0) {
+            if (!updatingFormats&&document()->isLayoutEnabled()&&added>0) {
                 setDisplaySpacing(document(),m_pSyntax->sizes[8],position,added);
             }
         }); ///< 语法层与撤销分离
@@ -110,6 +121,23 @@ public: ///< 由主窗体协调
         }
     }
 
+    void selectLayout(bool source) {
+        auto doc=document();
+        const bool large=source&&doc->blockCount()>=1200&&!isReadOnly();
+        if (large==(dynamic_cast<SourceLayout*>(doc->documentLayout())!=nullptr)) {
+            return;
+        }
+        // 更换布局会通知整篇内容变化，文档、选择及撤销记录仍然沿用原来的对象。
+        const QScopedValueRollback<bool> formatting(updatingFormats,true);
+        const int caret=cursorWidth();
+        if (large) {
+            doc->setDocumentLayout(new SourceLayout(doc));
+        } else {
+            doc->setDocumentLayout(new QTextDocumentLayout(doc));
+        }
+        setCursorWidth(caret);
+    }
+
     void loadNote(const QString &text,bool source,bool literal) {
         // 先设首段格式，随后插入的段落继承行距。避免载入长文后再遍历格式化一次。
         auto doc=document();
@@ -117,9 +145,11 @@ public: ///< 由主窗体协调
         doc->setUndoRedoEnabled(false);
         m_pSyntax->m_bPlain=source;
         m_pSyntax->m_bLiteral=literal;
-        m_pSyntax->m_nCaret=0;
+        // 只读样文与导出稿没有编辑行，首段从第一次高亮起就应折叠。
+        m_pSyntax->m_nCaret=isReadOnly()?-1:0;
         m_pSyntax->m_nOffset=0;
         doc->clear();
+        m_pSyntax->emptyCodeLines.clear();
         QTextCursor cursor(doc);
         QTextBlockFormat spacing;
         spacing.setLineHeight(m_pSyntax->sizes[8],QTextBlockFormat::ProportionalHeight);
@@ -128,6 +158,7 @@ public: ///< 由主窗体协调
         cursor.movePosition(QTextCursor::Start);
         setTextCursor(cursor);
         setEditorFont(source);
+        selectLayout(source);
         doc->setUndoRedoEnabled(true);
         doc->setLayoutEnabled(true);
         doc->setModified(false);
@@ -135,11 +166,70 @@ public: ///< 由主窗体协调
         viewport()->update();
     }
 
+    void changeEvent(QEvent *event) override {
+        if (m_pSyntax&&(event->type()==QEvent::FontChange||event->type()==QEvent::ApplicationFontChange)) {
+            // QTextEdit 默认会把工具栏等控件的界面字体写入文档，首次显示和换肤时都要保留正文排版。
+            QAbstractScrollArea::changeEvent(event);
+            return;
+        }
+        QTextEdit::changeEvent(event);
+    }
+
     void setEditorFont(bool source) {
-        QFont font(source?"Consolas":"Microsoft YaHei UI");
-        font.setPointSizeF(m_pSyntax->sizes[source?6:7]);
+        const auto font=m_pSyntax->faces.font(m_pSyntax->sizes[source?6:7],source);
         if (font!=document()->defaultFont()) {
-            document()->setDefaultFont(font);
+            relayout([this,&font] {
+                document()->setDefaultFont(font);
+            });
+        }
+    }
+
+    struct ReadingPosition {
+        QTextCursor first;
+        int top;
+        bool atStart;
+        bool atEnd;
+    };
+    ReadingPosition readingPosition() const {
+        const auto bar=verticalScrollBar();
+        const auto visible=cursorForPosition(QPoint(1,1));
+        return {visible,cursorRect(visible).top(),bar->value()==0,bar->value()==bar->maximum()};
+    }
+    void restoreReadingPosition(const ReadingPosition &ref) {
+        auto bar=verticalScrollBar();
+        if (ref.atStart) {
+            bar->setValue(0);
+        } else if (ref.atEnd) {
+            document()->documentLayout()->documentSize();
+            bar->setValue(bar->maximum());
+        } else if (!ref.first.isNull()&&ref.first.document()==document()) {
+            // 行距或字体变化后，按原先可见的字符定位，滚动条的旧像素值已经不再对应原文。
+            const int target=bar->value()+cursorRect(ref.first).top()-ref.top;
+            if (target>bar->maximum()) {
+                document()->documentLayout()->documentSize();
+            }
+            bar->setValue(target);
+        }
+    }
+
+    void relayout(const std::function<void()> &apply) {
+        auto doc=document();
+        if (!doc->isLayoutEnabled()) {
+            apply();
+            return;
+        }
+        const auto location=readingPosition();
+        const bool painting=updatesEnabled();
+        if (painting) {
+            setUpdatesEnabled(false);
+        }
+        // 批量更新字号、行距和高亮。逐段修改时不必反复排版下方的整篇文档。
+        doc->setLayoutEnabled(false);
+        apply();
+        doc->setLayoutEnabled(true);
+        restoreReadingPosition(location);
+        if (painting) {
+            setUpdatesEnabled(true);
         }
     }
 
@@ -158,13 +248,22 @@ public: ///< 由主窗体协调
      */
     void Mode(bool _bPlain,bool _bLiteral)
     { // 开始处理
-        m_pSyntax->m_bPlain=_bPlain; ///< 控制语法
-        m_pSyntax->m_bLiteral=_bLiteral; ///< 控制折叠
-        setEditorFont(_bPlain);
-        m_pSyntax->m_nOffset=textCursor().positionInBlock(); ///< 记录行内位置
-        m_pSyntax->m_nCaret=textCursor().blockNumber(); ///< 设置活动行
-        m_pSyntax->rehighlight(); ///< 一次完整刷新
-        viewport()->update(); ///< 更新覆盖层
+        // 源码只用代码字体和行距。其他排版值保留到切回高亮时再应用。
+        if (_bPlain&&m_pSyntax->m_bPlain) {
+            m_pSyntax->m_bLiteral=_bLiteral;
+            setEditorFont(true);
+            return;
+        }
+        relayout([this,_bPlain,_bLiteral] {
+            m_pSyntax->m_bPlain=_bPlain;
+            m_pSyntax->m_bLiteral=_bLiteral;
+            setEditorFont(_bPlain);
+            m_pSyntax->m_nOffset=textCursor().positionInBlock();
+            m_pSyntax->m_nCaret=isReadOnly()?-1:textCursor().blockNumber();
+            selectLayout(_bPlain);
+            const QScopedValueRollback<bool> formatting(updatingFormats,true);
+            m_pSyntax->rehighlight();
+        });
     } // 结束当前作用域
 
     /**
@@ -174,42 +273,56 @@ public: ///< 由主窗体协调
      */
     void TrackCaret()
     { // 开始处理
-        if (m_bComposing||m_pSyntax->m_bPlain) ///< 组字期间不动布局
+        if (m_bComposing||m_pSyntax->m_bPlain||isReadOnly()) ///< 组字期间不动布局
         { // 开始处理
             return; ///< 交给输入法
         } // 结束当前作用域
-        const int c_nLine=textCursor().blockNumber(); ///< 当前行号
-        const int c_nOld=m_pSyntax->m_nCaret; ///< 原活动行
-        const int c_nOffset=textCursor().positionInBlock(); ///< 最新光标
-        const int c_nPrevious=m_pSyntax->m_nOffset; ///< 上次位置
-        m_pSyntax->m_nOffset=c_nOffset; ///< 同步高亮器
-        if (c_nLine==c_nOld) ///< 同行移动
-        { // 开始处理
-            const auto c_objLine=textCursor().block(); ///< 当前段落
-            static const QRegularExpression s_reMarker(R"([\x60*_~\[])"); ///< 仅检查语法边界
-            if (!m_pSyntax->m_bLiteral&&c_nOffset!=c_nPrevious&&c_objLine.userState()==0&&c_objLine.length()<=4097&&s_reMarker.match(c_objLine.text()).hasMatch()) ///< 仅标记行刷新
-            { // 开始处理
-                m_pSyntax->rehighlightBlock(c_objLine); ///< 不改变原生选区
-            } // 结束当前作用域
-            return; ///< 普通行直接返回
-        } // 结束当前作用域
-        m_pSyntax->m_nCaret=c_nLine; ///< 记录新行
-        auto objOld=document()->findBlockByNumber(c_nOld); ///< 旧段落可能已删除
-        if (objOld.isValid()) ///< 可安全重新折叠
-        { // 开始处理
-            if (objOld.previous().text().trimmed().startsWith('|')) ///< 分隔行变化可能影响表头
-            { // 开始处理
-                m_pSyntax->rehighlightBlock(objOld.previous()); ///< 局部回看一行
-            } // 结束当前作用域
-            if (objOld.userState()<=0||IsHeader(objOld)) {
-                m_pSyntax->rehighlightBlock(objOld);
-            } ///< 更新旧段落
-        } // 结束当前作用域
-        const auto current=textCursor().block();
-        if (current.userState()<=0||IsHeader(current)) {
-            m_pSyntax->rehighlightBlock(current);
-        } ///< 显示当前标记
-    } // 结束当前作用域
+        const auto cursor=textCursor();
+        const auto current=cursor.block();
+        const int line=current.blockNumber();
+        const int previous=m_pSyntax->m_nCaret;
+        const int offset=cursor.positionInBlock();
+        const int oldOffset=m_pSyntax->m_nOffset;
+        m_pSyntax->m_nOffset=offset;
+        m_pSyntax->m_nCaret=line;
+        if (m_pSyntax->m_bLiteral) {
+            return;
+        }
+        // 只切换 Markdown 标记的显示状态，不能把光标移动当成一次用户编辑。
+        const QScopedValueRollback<bool> formatting(updatingFormats,true);
+        if (line==previous) {
+            if (offset!=oldOffset&&current.userState()==0&&current.length()<=4097&&
+                !m_pSyntax->sameInlineRegion(current,offset)&&mayHaveInlineMarkup(current.text())) {
+                m_pSyntax->rehighlightBlock(current);
+            }
+            return;
+        }
+        auto refresh=[this](const QTextBlock &block) {
+            if (!block.isValid()) {
+                return;
+            }
+            if (block.userState()>0&&!IsHeader(block)) {
+                return;
+            }
+            if (!block.userState()&&block.previous().userState()<=0) {
+                if (block.length()>4097) {
+                    return;
+                }
+                const auto text=block.text();
+                if (!mayHaveInlineMarkup(text)&&!text.startsWith("> ")&&!QStringView(text).trimmed().startsWith('#')) {
+                    return;
+                }
+            }
+            m_pSyntax->rehighlightBlock(block);
+        };
+        auto old=document()->findBlockByNumber(previous);
+        const auto above=old.isValid()?old.previous():QTextBlock();
+        if (above.isValid()&&above.length()<=4097&&above.text().trimmed().startsWith('|')) {
+            m_pSyntax->rehighlightBlock(above);
+        }
+        refresh(old);
+        refresh(current);
+    }
 
     /**
      * @brief 统计用户实际输入的非空白字符
@@ -234,6 +347,37 @@ public: ///< 由主窗体协调
         } // 结束当前作用域
     } // 结束当前作用域
 
+    bool plainPreedit(const QInputMethodEvent &event) const {
+        if (isReadOnly()||m_pLanguage||(!m_bComposing&&event.preeditString().isEmpty())||
+            !event.commitString().isEmpty()||event.replacementStart()||event.replacementLength()) {
+            return false;
+        }
+        const auto cursor=textCursor();
+        if (cursor.hasSelection()||!cursor.block().isValid()) {
+            return false;
+        }
+        for (const auto &attribute:event.attributes()) {
+            if (attribute.type!=QInputMethodEvent::Cursor&&attribute.type!=QInputMethodEvent::TextFormat) {
+                return false;
+            }
+        }
+        // 原生预编辑会替换当前行的附加格式。已有高亮、图表或清单时仍交给完整高亮流程。
+        const auto block=cursor.block();
+        if (block.userData()||block.userState()>0||block.previous().userState()>0) {
+            return false;
+        }
+        const auto layout=block.layout();
+        const int start=layout->preeditAreaPosition();
+        const int end=start+int(layout->preeditAreaText().size());
+        const auto ranges=layout->formats();
+        for (const auto &span:ranges) {
+            if (start<0||span.start<start||span.start+span.length>end) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * @brief 使用输入法最终提交串
      * @param [IN,OUT] _pEvent 输入事件
@@ -242,9 +386,16 @@ public: ///< 由主窗体协调
      */
     void inputMethodEvent(QInputMethodEvent *_pEvent) override
     { // 开始处理
-        m_bComposing=true; ///< 屏蔽组合期间的布局请求
-        const QString c_strCommit=_pEvent->commitString(); ///< 最终文本
-        QTextEdit::inputMethodEvent(_pEvent); ///< 由 Qt 处理原生候选和替换
+        const bool preeditOnly=plainPreedit(*_pEvent);
+        m_bComposing=true;
+        const auto c_strCommit=_pEvent->commitString();
+        if (preeditOnly) {
+            // 文本没有改变。仅略过文档内容通知，不屏蔽布局和输入法自身的换行、滚动或候选框更新。
+            const QSignalBlocker blocker(document());
+            QTextEdit::inputMethodEvent(_pEvent);
+        } else {
+            QTextEdit::inputMethodEvent(_pEvent);
+        }
         m_bComposing=!_pEvent->preeditString().isEmpty(); ///< 允许连续组词
         if (!isReadOnly()) ///< 可编辑
         { // 开始处理
@@ -266,8 +417,15 @@ public: ///< 由主窗体协调
      * @note 统计键盘直接输入
      */
     void keyPressEvent(QKeyEvent *_pEvent) override
-    { // 开始处理
+    {
+        if (!m_bComposing&&!isReadOnly()&&TableEditing::navigate(*this,_pEvent)) {
+            _pEvent->accept();
+            return;
+        } // 开始处理
         const bool c_bTyping=!m_bComposing&&!isReadOnly()&&!_pEvent->matches(QKeySequence::Paste)&&!(_pEvent->modifiers()&(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier)); ///< 避免粘贴与快捷键
+        if (c_bTyping&&!_pEvent->text().isEmpty()) {
+            m_pSyntax->emptyCodeLines.prepareTyping(*this);
+        }
         const int c_nRevision=document()->revision(); ///< 记录实际写入
         QTextEdit::keyPressEvent(_pEvent); ///< 先交给编辑器
         if (c_bTyping&&document()->revision()!=c_nRevision) ///< 内容有变化
@@ -287,21 +445,35 @@ public: ///< 由主窗体协调
         const QPoint c_ptMouse=_pEvent->position().toPoint(); ///< 视口坐标
         auto objCursor=cursorForPosition(c_ptMouse); ///< 目标行
         const auto c_objBlock=objCursor.block(); ///< 原文位置
-        const QString c_strLine=c_objBlock.text(); ///< 当前段落
         if (_pEvent->button()==Qt::LeftButton&&!m_bComposing&&!m_pSyntax->m_bPlain&&!isReadOnly()) ///< 允许编辑
         { // 开始处理
-            static const QRegularExpression s_reTask(R"(^\s*[-+*]\s+\[([ xX])\])"); ///< 检查清单
-            auto objTask=s_reTask.match(c_strLine); ///< 找到开关
-            if (objTask.hasMatch()&&c_ptMouse.x()<41&&c_objBlock.userState()<=0) ///< 任务框命中
-            { // 开始处理
-                objCursor.setPosition(c_objBlock.position()+objTask.capturedStart(1)); ///< 定位标记
-                objCursor.movePosition(QTextCursor::Right,QTextCursor::KeepAnchor); ///< 选择一个字符
-                objCursor.insertText(objTask.captured(1)==" "?"x":" "); ///< 翻转完成状态
-                return; ///< 光标保持原位
-            } // 结束当前作用域
-            if (IsHeader(c_objBlock)&&c_ptMouse.x()<105) ///< 命中代码标签
+            auto table=TableEditing::row(c_objBlock);
+            if (table&&!table->m_bSeparator&&!m_pSyntax->m_bLiteral&&
+                m_pSyntax->m_nCaret!=c_objBlock.blockNumber()&&_pEvent->modifiers()==Qt::NoModifier) {
+                const auto rect=document()->documentLayout()->blockBoundingRect(c_objBlock).toAlignedRect();
+                const int columns=table->m_lstAlign.size();
+                const int x=c_ptMouse.x()-rect.left();
+                if (columns&&x>=0&&x<rect.width()&&
+                    TableEditing::selectCell(*this,c_objBlock,((x+1)*columns-1)/rect.width())) {
+                    return;
+                }
+            }
+            auto task=dynamic_cast<const Markdown::Decoration*>(c_objBlock.userData());
+            if (task&&task->checkPosition>=0&&!m_pSyntax->m_bLiteral&&
+                c_objBlock.blockNumber()!=m_pSyntax->m_nCaret&&_pEvent->modifiers()==Qt::NoModifier) {
+                const auto line=document()->documentLayout()->blockBoundingRect(c_objBlock)
+                                    .translated(0,-verticalScrollBar()->value()).toAlignedRect();
+                if (checkRect(c_objBlock,line).adjusted(-4,-4,4,4).contains(c_ptMouse)) {
+                    objCursor.setPosition(c_objBlock.position()+task->checkPosition);
+                    objCursor.movePosition(QTextCursor::Right,QTextCursor::KeepAnchor);
+                    objCursor.insertText(task->kind==Markdown::Decoration::Task?"x":" ");
+                    return;
+                }
+            }
+            if (IsHeader(c_objBlock)&&!m_pSyntax->m_bLiteral&&badgeRect(c_objBlock).contains(c_ptMouse)) ///< 命中代码标签
             { // 开始处理
                 static const QRegularExpression s_reMark("^(\\s*(?:~{3,}|\\x60{3,})\\s*)(\\S*)"); ///< 语言名称范围
+                const auto c_strLine=c_objBlock.text();
                 auto objMark=s_reMark.match(c_strLine); ///< 保留原有围栏与额外参数
                 if (objMark.hasMatch()) ///< 只编辑合法标签
                 { // 开始处理
@@ -313,7 +485,10 @@ public: ///< 由主窗体协调
                     m_pLanguage->setObjectName("codeLanguage"); ///< 便于验收定位
                     m_pLanguage->setMaxLength(64); ///< 限制标签宽度
                     m_pLanguage->setPlaceholderText("语言"); ///< 空名称提示
-                    m_pLanguage->setGeometry(12,qMax(0,cursorRect(objCursor).top()-2),145,29); ///< 就地覆盖标签
+                    const auto label=badgeRect(c_objBlock);
+                    const int width=qMin(viewport()->width()-label.x()-4,qMax(158,label.width()+24));
+                    const int top=qMax(0,label.center().y()-13);
+                    m_pLanguage->setGeometry(label.x(),top,width,27);
                     m_pLanguage->installEventFilter(this); ///< 回车和取消
                     connect(m_pLanguage.data(),&QLineEdit::editingFinished,this,[this]() ///< 失焦提交
                     { // 开始处理
@@ -346,6 +521,38 @@ public: ///< 由主窗体协调
      * @return 无
      * @note 绘制清单、图片、表格与代码区
      */
+    static QString languageName(const QTextBlock &block) {
+        auto name=block.text().trimmed().mid(block.userState()/2).simplified().section(' ',0,0);
+        return name.isEmpty()?QStringLiteral("代码"):name;
+    }
+    QFont badgeFont() const {
+        QFont font(DesktopPlatform::defaults().textFont,10,QFont::DemiBold);
+        return font;
+    }
+    // 绘制、鼠标命中与编辑框共享同一矩形。标签横跨底色上沿，不再撑满整行。
+    // 鼠标命中与绘制共用第一行的实际位置，多行清单也不会把勾选框放到段落中间。
+    static QRect checkRect(const QTextBlock &block,const QRect &bounds) {
+        auto mark=dynamic_cast<const Markdown::Decoration*>(block.userData());
+        if (!mark||mark->checkPosition<0||!block.layout()->lineCount()) {
+            return {};
+        }
+        const auto first=block.layout()->lineAt(0);
+        const auto size=qBound(12,qRound(first.height()*0.56),24);
+        const int left=bounds.left()+qRound(first.cursorToX(mark->bullet))+3;
+        const int top=bounds.top()+qRound(first.y()+(first.height()-size)/2);
+        return {left,top,size,size};
+    }
+    QRect badgeRect(const QTextBlock &block) const {
+        const auto bounds=document()->documentLayout()->blockBoundingRect(block).translated(0,-verticalScrollBar()->value());
+        return badgeRect(bounds,languageName(block));
+    }
+    QRect badgeRect(const QRectF &line,const QString &name) const {
+        const QFontMetrics metrics(badgeFont());
+        const int width=qMin(viewport()->width()-28,qBound(50,metrics.horizontalAdvance(name)+20,180));
+        const int height=qMin(qFloor(line.height()),metrics.height()+4);
+        return QRect(14,qRound(line.center().y()-height/2.0),width,height);
+    }
+
     bool foldedFence(const QTextBlock &block) const {
         const auto selection=textCursor();
         const bool selected=selection.hasSelection()&&selection.selectionStart()<block.position()+block.length()&&
@@ -355,18 +562,26 @@ public: ///< 由主窗体协调
 
     // 先铺整块底色，之后让 QTextEdit 负责文字、选区和输入法候选区域。
     // 逐行在文字上补色会遮住光标，在非整数 DPI 下也容易出现横缝。
-    void paintCodeBackground(QPaintEvent *event,const QTextBlock &first,int offset) {
-        QPainter painter(viewport());
-        painter.setClipRegion(event->region());
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(m_pSyntax->m_objTheme.m_clrShade);
+    struct Overlay {
+        QTextBlock block;
+        QRectF bounds;
+    };
+    QList<Overlay> paintCodeBackground(QPaintEvent *event,const QTextBlock &first,int offset) {
+        QList<Overlay> overlays;
+        QPainter painter;
         auto layout=document()->documentLayout();
         int start=0;
         bool painting=false;
         const int bottom=event->rect().bottom()+1;
         auto finish=[&](int end) {
             if (end>start) {
+                if (!painter.isActive()) {
+                    painter.begin(viewport());
+                    painter.setClipRegion(event->region());
+                    painter.setRenderHint(QPainter::Antialiasing);
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(m_pSyntax->m_objTheme.m_clrShade);
+                }
                 painter.drawRoundedRect(QRect(0,start,viewport()->width(),end-start),9,9);
             }
             painting=false;
@@ -377,10 +592,18 @@ public: ///< 由主窗体协调
                 break;
             }
             if (block.userState()<=0&&block.previous().userState()<=0) {
+                if (block.userData()&&!m_pSyntax->m_bLiteral&&block.blockNumber()!=m_pSyntax->m_nCaret) {
+                    overlays.append({block,bounds});
+                }
                 continue;
             }
             if (!painting) {
-                start=IsHeader(block)?qFloor(foldedFence(block)?bounds.center().y():bounds.top()):qFloor(bounds.top())-10;
+                const bool header=IsHeader(block);
+                const bool badge=header&&foldedFence(block);
+                start=header?qFloor(badge?bounds.center().y():bounds.top()):qFloor(bounds.top())-10;
+                if (badge) {
+                    overlays.append({block,bounds});
+                }
                 painting=true;
             }
             if (block.userState()<=0||!block.next().isValid()) {
@@ -390,6 +613,49 @@ public: ///< 由主窗体协调
         if (painting) {
             finish(bottom+10);
         }
+        return overlays;
+    }
+
+    void paintTableRow(QPainter &painter,const QRect &rect,const QString &text,
+                       const Markdown::TableRow &row,bool beforeDivider) const {
+        const int columns=row.m_lstAlign.size();
+        if (columns<=0||rect.isEmpty()) {
+            return;
+        }
+        const auto &theme=m_pSyntax->m_objTheme;
+        const bool head=row.m_bHeader||row.m_bSeparator;
+        const auto cells=text.mid(1,text.size()-2).split('|');
+        auto stroke=theme.m_clrMuted;
+        stroke.setAlpha(135);
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing,false);
+        painter.fillRect(rect,head?theme.m_clrShade:theme.m_clrPaper);
+        auto cellFont=m_pSyntax->faces.font(qMax(8,m_pSyntax->sizes[7]-1));
+        cellFont.setWeight(head?QFont::DemiBold:QFont::Normal);
+        painter.setFont(cellFont);
+        const auto metrics=painter.fontMetrics();
+        for (int col=0;col<columns;++col) {
+            const int left=rect.left()+rect.width()*col/columns;
+            const int right=rect.left()+rect.width()*(col+1)/columns;
+            painter.setPen(stroke);
+            painter.drawLine(left,rect.top(),left,rect.bottom());
+            const int pad=qMin(10,(right-left)/5);
+            if (!row.m_bSeparator&&right>left+2*pad) {
+                QRect box(left+pad,rect.top(),right-left-2*pad,rect.height());
+                painter.setPen(head?theme.m_clrAccent:theme.m_clrInk);
+                painter.drawText(box,Qt::AlignVCenter|row.m_lstAlign[col],
+                                 metrics.elidedText(cells.value(col).trimmed(),Qt::ElideRight,box.width()));
+            }
+        }
+        painter.setPen(stroke);
+        if (row.m_bHeader) {
+            painter.drawLine(rect.topLeft(),rect.topRight());
+        }
+        painter.drawLine(rect.topRight(),rect.bottomRight());
+        if (!beforeDivider) {
+            painter.drawLine(rect.bottomLeft(),rect.bottomRight());
+        }
+        painter.restore();
     }
 
     void paintEvent(QPaintEvent *_pEvent) override
@@ -403,101 +669,77 @@ public: ///< 由主窗体协调
         if (first.previous().isValid()) {
             first=first.previous();
         }
-        paintCodeBackground(_pEvent,first,c_nTop);
+        const auto overlays=paintCodeBackground(_pEvent,first,c_nTop);
         QTextEdit::paintEvent(_pEvent);
-        QPainter objPen(viewport()); ///< Qt 双缓冲
-        objPen.setRenderHint(QPainter::Antialiasing); ///< 平滑勾选框与圆角
-        objPen.setClipRegion(_pEvent->region()); ///< 只更新脏区域
-        const auto &objTheme=m_pSyntax->m_objTheme; ///< 共享主题
-        auto *pLayout=document()->documentLayout();
-        for (auto objBlock=first;objBlock.isValid();objBlock=objBlock.next()) {
-            const QRect rcLine=pLayout->blockBoundingRect(objBlock).translated(0,-c_nTop).toAlignedRect();
-            if (rcLine.top()>_pEvent->rect().bottom()) {
-                break;
-            }
-            if (!rcLine.intersects(_pEvent->rect())) ///< 未受影响
-            { // 开始处理
-                continue; ///< 跳过
-            } // 结束当前作用域
-            const QString c_strLine=objBlock.text().trimmed(); ///< 原始行
-            const bool c_bFold=!m_pSyntax->m_bLiteral&&objBlock.blockNumber()!=m_pSyntax->m_nCaret; ///< 非编辑状态
-            objPen.setPen(objTheme.m_clrAccent); ///< 默认强调色
-            if (objBlock.userState()>0||objBlock.previous().userState()>0) ///< 围栏区域
-            { // 开始处理
-                if (IsHeader(objBlock)&&foldedFence(objBlock)) {
-                    objPen.save();
-                    QString c_strLang=c_strLine.mid(objBlock.userState()/2).simplified().section(' ',0,0); ///< 提取语言
-                    if (c_strLang.isEmpty()) {
-                        c_strLang="代码";
-                    }
-                    auto objFont=objPen.font(); ///< 使用界面字体
-                    objFont.setBold(true); ///< 加粗标签
-                    objPen.setFont(objFont); ///< 应用字号
-                    const int c_nTabWidth=qBound(46,objPen.fontMetrics().horizontalAdvance(c_strLang)+18,93); ///< 限制在点击区域
-                    QRect rcTab(12,rcLine.y(),c_nTabWidth,rcLine.height()); ///< 与代码左边对齐
-                    objPen.setPen(objTheme.m_clrMuted); ///< 主题边框
-                    objPen.setBrush(objTheme.m_clrPanel); ///< 标签底色
-                    objPen.drawRoundedRect(rcTab.adjusted(1,1,-1,-1),6,6); ///< 原版圆角
-                    objPen.setPen(objTheme.m_clrAccent); ///< 强调色文字
-                    objPen.drawText(rcTab,Qt::AlignCenter,objPen.fontMetrics().elidedText(c_strLang,Qt::ElideRight,c_nTabWidth-8)); ///< 超长语言省略
-                    objPen.restore();
+        if (overlays.isEmpty()) {
+            return;
+        }
+        // 只在原生文字层上补画已标记的元素，复用铺底时的矩形。
+        QPainter painter(viewport());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setClipRegion(_pEvent->region());
+        const auto &theme=m_pSyntax->m_objTheme;
+        for (const auto &item:overlays) {
+            const auto &block=item.block;
+            auto line=item.bounds.toAlignedRect();
+            if (auto row=TableEditing::row(block)) {
+                const auto next=block.next();
+                const auto neighbor=TableEditing::row(next);
+                bool beforeDivider=false;
+                if (neighbor&&!neighbor->m_bHeader&&next.blockNumber()!=m_pSyntax->m_nCaret) {
+                    const auto bounds=document()->documentLayout()->blockBoundingRect(next);
+                    line.setBottom(qFloor(bounds.top())-c_nTop-1);
+                    beforeDivider=neighbor->m_bSeparator;
+                }
+                if (line.intersects(_pEvent->rect())) {
+                    paintTableRow(painter,line,block.text().trimmed(),*row,beforeDivider);
                 }
                 continue;
             }
-            if (!c_bFold) ///< 保留源码
-            { // 开始处理
-                continue; ///< 当前行可直接编辑
-            } // 结束当前作用域
-            static const QRegularExpression s_reItem(R"(^[-+*]\s+\[([ xX])\](?:\s|$))"); ///< 待办
-            const auto c_objTask=s_reItem.match(c_strLine); ///< 查找清单
-            if (c_objTask.hasMatch()) ///< 方框
-            { // 开始处理
-                const QRect c_rcBox(15,rcLine.center().y()-7,14,14); ///< 与文字居中
-                objPen.setBrush(c_objTask.captured(1)==" "?objTheme.m_clrPaper:objTheme.m_clrAccent); ///< 完成填充
-                objPen.drawRoundedRect(c_rcBox,2,2); ///< 边缘
-                if (c_objTask.captured(1)!=" ") ///< 完成
-                { // 开始处理
-                    objPen.setPen(QPen(objTheme.m_clrPaper,2)); ///< 对比色
-                    objPen.drawLine(c_rcBox.topLeft()+QPoint(3,7),c_rcBox.topLeft()+QPoint(6,10)); ///< 左钩
-                    objPen.drawLine(c_rcBox.topLeft()+QPoint(6,10),c_rcBox.topLeft()+QPoint(12,4)); ///< 右钩
-                } // 结束当前作用域
-            } // 结束当前作用域
-            else if (c_strLine.startsWith("> ")) ///< 引用条
-            { // 开始处理
-                objPen.fillRect(6,rcLine.y(),3,rcLine.height(),objTheme.m_clrAccent); ///< 强调引用
-            } // 结束当前作用域
-            else if (c_strLine.startsWith("![")&&c_strLine.endsWith(')')) ///< 图片预览
-            { // 开始处理
-                QString strLink=c_strLine.section("](",1); ///< 取地址
-                strLink.chop(1); ///< 去掉圆括号
-                auto *pImage=m_pSyntax->Preview(strLink); ///< 缩略图
-                if (pImage!=nullptr) ///< 读取成功
-                { // 开始处理
-                    auto szImage=pImage->size().boundedTo(rcLine.size()); ///< 限制边界
-                    szImage=pImage->size().scaled(szImage,Qt::KeepAspectRatio); ///< 等比显示
-                    objPen.drawImage(QRect(rcLine.topLeft(),szImage),*pImage); ///< 原生图片
-                } // 结束当前作用域
-            } // 结束当前作用域
-            else if (auto *pTable=dynamic_cast<Markdown::TableRow*>(objBlock.userData())) ///< 表格绘制
-            { // 开始处理
-                if (pTable->m_bSeparator) ///< 只画分隔线
-                { // 开始处理
-                    objPen.fillRect(rcLine,objTheme.m_clrMuted); ///< 不再显示原始横杠
-                    continue; ///< 下一行
-                } // 结束当前作用域
-                const auto c_lstCells=c_strLine.mid(1,c_strLine.size()-2).split('|'); ///< 保留空单元格
-                int nWidth=rcLine.width()/qMax(1,int(c_lstCells.size())); ///< 均分
-                for (int nCol=0;nCol<c_lstCells.size();++nCol) ///< 表格列
-                { // 开始处理
-                    QRect rcCell(rcLine.left()+nCol*nWidth,rcLine.top(),nWidth,rcLine.height()); ///< 当前单元格
-                    objPen.setBrush(pTable->m_bHeader?objTheme.m_clrPanel:objTheme.m_clrPaper); ///< 区分表头
-                    objPen.setPen(objTheme.m_clrMuted); ///< 边线
-                    objPen.drawRect(rcCell); ///< 外框
-                    objPen.setPen(objTheme.m_clrInk); ///< 字色
-                    objPen.drawText(rcCell.adjusted(7,0,-7,0),Qt::AlignVCenter|pTable->m_lstAlign.value(nCol,Qt::AlignLeft),objPen.fontMetrics().elidedText(c_lstCells[nCol].trimmed(),Qt::ElideRight,qMax(1,nWidth-14))); ///< 单元格文本
-                } // 结束当前作用域
-            } // 结束当前作用域
-        } // 结束当前作用域
-    } // 结束当前作用域
+            if (!line.intersects(_pEvent->rect())) {
+                continue;
+            }
+            if (IsHeader(block)) {
+                const auto name=languageName(block);
+                const auto tab=badgeRect(item.bounds,name);
+                painter.save();
+                painter.setFont(badgeFont());
+                painter.setPen(theme.m_clrMuted);
+                painter.setBrush(theme.m_clrPanel);
+                painter.drawRoundedRect(tab.adjusted(1,1,-1,-1),6,6);
+                painter.setPen(theme.m_clrAccent);
+                painter.drawText(tab,Qt::AlignCenter,painter.fontMetrics().elidedText(name,Qt::ElideRight,tab.width()-10));
+                painter.restore();
+                continue;
+            }
+            using Mark=Markdown::Decoration;
+            const auto mark=dynamic_cast<const Mark*>(block.userData());
+            if (!mark) {
+                continue;
+            }
+            if (mark->kind==Mark::Quote) {
+                painter.fillRect(6,line.y(),3,line.height(),theme.m_clrAccent);
+            } else if (mark->kind==Mark::Picture) {
+                // 缓存可能已淘汰图片，行内仅保留路径。
+                if (auto image=m_pSyntax->Preview(mark->imagePath)) {
+                    auto size=image->size().scaled(image->size().boundedTo(line.size()),Qt::KeepAspectRatio);
+                    painter.drawImage(QRect(line.topLeft(),size),*image);
+                }
+            } else {
+                const auto box=checkRect(block,line);
+                painter.setPen(theme.m_clrAccent);
+                painter.setBrush(mark->kind==Mark::Done?theme.m_clrAccent:theme.m_clrPaper);
+                painter.drawRoundedRect(box,2,2);
+                if (mark->kind==Mark::Done) {
+                    const auto unit=box.width()/14.0;
+                    painter.setPen(QPen(theme.m_clrPaper,qMax(1.7,2*unit)));
+                    const QPointF origin=box.topLeft();
+                    const auto middle=origin+QPointF(6,10)*unit;
+                    painter.drawLine(origin+QPointF(3,7)*unit,middle);
+                    painter.drawLine(middle,origin+QPointF(11,4)*unit);
+                }
+            }
+        }
+    }
 }; // 结束当前作用域
 #endif // _PINENOTE_PAPER_H_

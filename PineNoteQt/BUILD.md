@@ -26,7 +26,21 @@ cd ..\..
 "C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -File .\build.ps1
 ```
 
-验收构建运行临时账号、编辑、局域网回环与导出检查，生成示例截图和文档。发布前必须执行第二次普通构建，取 build-static\PineNote.exe。使用 dumpbin /dependents 检查系统依赖。应用运行无需另装 Qt、.NET 或 Node.js。
+验收构建在 `build-static/Testing` 下运行临时账号、编辑、局域网回环与导出检查，生成示例截图、文档和 `ui-timing.log`。它不会替换日常使用的主程序。发布前必须执行第二次普通构建，取 build-static\PineNote.exe。使用 dumpbin /dependents 检查系统依赖。应用运行无需另装 Qt、.NET 或 Node.js。
+
+## 编辑器回归检查
+
+- `tests/SourceChecks.h` 对照 Qt 默认排版，检查换行、光标命中、跨段选择、撤销、窗口缩放、输入法事件和跳到文末。大文件源码视图从 1,200 个段落开始使用 `SourceLayout`，先排首屏，再分批补齐其余段落。格式化阅读、打印和长图继续使用 Qt 默认排版。
+- `tests/EditingChecks.h` 和 `tests/CompositionChecks.h` 覆盖代码空行、首字输入、预编辑和撤销。空行字形和行距的 Qt 私有接口集中在 `src/DisplaySpacing.h`，切换排版时还使用 Qt 自带的 `QTextDocumentLayout`。升级 Qt 时请重新核对这些接口。
+- `tests/TypographyChecks.h` 检查字体搜索、排版预览、窄窗口、快捷键录制及冲突提示。界面样本和计时使用合成数据，`ui-timing.log` 记录本机预热后的中位耗时，供相同机器及缩放下比较。模拟输入事件无法覆盖所有实体输入法和候选窗。
+
+## 平台接口
+
+目前只构建 Windows x64。编辑器、导出、账号、数据库和局域网协议共用一份源码。
+
+- `src/DesktopPlatform.h` 定义界面字体、账号提示和当前系统用户的会话存储接口。`src/WindowsPlatform.cpp` 是唯一实现。Windows 继续使用 DPAPI 和原有的 `session.dat`。数据库只存票据摘要，平台存储失败时保留上一份有效记录。
+- `cmake/Windows.cmake` 选择实现文件、编译参数、资源、系统库和静态插件。新增平台时在顶层 CMake 选择对应文件，实现同一接口并提供会话兼容性测试。无需复制编辑器或账号模块。
+- 快捷键以 Qt 的可移植格式保存，界面使用系统显示格式。DOCX 的字体名称属于文档内容，独立于界面默认字体。
 
 ## 第三方组件
 

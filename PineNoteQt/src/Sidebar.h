@@ -238,6 +238,14 @@ public: ///< 向主窗口提供导航连接
         m_pGear->setIcon(QIcon(Sprite(m_lstIcons.value(5).trimmed(),_objTheme.m_clrInk,_objTheme.m_clrAccent))); ///< 齿轮
     } // 结束当前作用域
 
+    void togglePanel() {
+        Navigate(m_pStack->currentIndex());
+    }
+
+    void setSettingsTip(const QString &text) {
+        m_pGear->setToolTip(text);
+    }
+
     /**
      * @brief 切换或折叠侧边栏
      * @param [IN] _nPage 页面序号

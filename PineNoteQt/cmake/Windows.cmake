@@ -1,0 +1,16 @@
+# 平台构建只在本文件处理 MSVC、系统库、资源和静态插件。
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+set(PINE_EXECUTABLE_OPTIONS WIN32)
+set(PINE_PLATFORM_PLUGINS Qt6::QWindowsIntegrationPlugin)
+
+function(pine_configure_platform target)
+    set(sodium "${CMAKE_CURRENT_SOURCE_DIR}/toolchain/libsodium")
+    target_sources(${target} PRIVATE src/WindowsPlatform.cpp src/icon.rc)
+    if(PINE_CHECK)
+        target_sources(${target} PRIVATE tests/WindowsSession.cpp)
+    endif()
+    target_compile_options(${target} PRIVATE /utf-8 /W4 /permissive-)
+    target_compile_definitions(${target} PRIVATE SODIUM_STATIC NOMINMAX)
+    target_include_directories(${target} PRIVATE "${sodium}/include")
+    target_link_libraries(${target} PRIVATE "${sodium}/x64/Release/v143/static/libsodium.lib" crypt32)
+endfunction()

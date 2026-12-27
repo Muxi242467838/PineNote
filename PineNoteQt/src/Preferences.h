@@ -9,13 +9,16 @@
  */
 #ifndef _PINENOTE_PREFERENCES_H_ // 防止重复包含
 #define _PINENOTE_PREFERENCES_H_ ///< 头文件保护
-#include "Base.h" // 引入"Base.h"接口
+#include "EditorShortcuts.h"
+#include "TypographyPane.h"
+#include "SettingsControls.h"
 
 class Preferences ///< 原生版本独立配置
 { // 开始处理
 public: ///< 各页面共享的业务选项
     int m_nTheme=2; ///< 默认雾蓝
     QList<int> sizes{25,21,18,16,15,14,13,14,115};
+    EditorFonts faces;
     int m_nMargin=32; ///< 左右边距
     bool m_bFast=true; ///< 大文件轻量模式
     bool m_bLiteral=false; ///< 不折叠格式
@@ -26,8 +29,7 @@ public: ///< 各页面共享的业务选项
     QString m_strAddress; ///< 服务器地址
     QString m_strPin; ///< 证书指纹
     QString m_strFolder; ///< 上次打开的目录
-    QStringList m_lstKeys={"Ctrl+S","Ctrl+Shift+S","Ctrl+O","Ctrl+N","Ctrl+B","Ctrl+I"}; ///< 快捷键默认值
-    QStringList m_lstCommands={"保存","另存为","打开","新建","加粗","斜体"}; ///< 与旧版保持相同顺序
+    QStringList m_lstKeys=restoreShortcuts();
 
     /**
      * @brief 获取独立配置文件路径
@@ -44,22 +46,15 @@ public: ///< 各页面共享的业务选项
      * @return 空串表示有效
      * @note 校验用户设置
      */
-    QString Error() const
+    QString Error(bool *pinIssue=nullptr) const
     { // 开始处理
-        if (m_lstKeys.size()!=m_lstCommands.size()) ///< 快捷键数量
-        { // 开始处理
-            return "快捷键数量不正确"; ///< 防止越界
-        } // 结束当前作用域
-        QSet<QString> setKeys; ///< 禁止重复分配
-        static const QRegularExpression s_reKey(R"(^Ctrl\+(Shift\+)?[BDEFGHIJKLMNOPQRSTUW]$)"); ///< 保留撤销复制粘贴
-        for (const auto &strKey:m_lstKeys) ///< 统一校验
-        { // 开始处理
-            if (!s_reKey.match(strKey).hasMatch()||setKeys.contains(strKey)) ///< 配置冲突
-            { // 开始处理
-                return "快捷键不能重复或为空，请重新选择。"; ///< 提示用户
-            } // 结束当前作用域
-            setKeys.insert(strKey); ///< 保存已选快捷键
-        } // 结束当前作用域
+        if (pinIssue) {
+            *pinIssue=false;
+        }
+        const auto problem=shortcutProblem(m_lstKeys);
+        if (!problem.isEmpty()) {
+            return problem;
+        }
         if (!m_strAddress.isEmpty()) ///< 指定共享主机
         { // 开始处理
             const QUrl c_objUrl(m_strAddress,QUrl::StrictMode); ///< 严格解析
@@ -71,6 +66,9 @@ public: ///< 各页面共享的业务选项
         static const QRegularExpression s_rePin("^[A-F0-9]{64}$"); ///< 规范化指纹
         if (!m_strPin.isEmpty()&&!s_rePin.match(m_strPin).hasMatch()) ///< 检查长度和内容
         { // 开始处理
+            if (pinIssue) {
+                *pinIssue=true;
+            }
             return "指纹应为 64 位十六进制。"; ///< 无效配置
         } // 结束当前作用域
         return {}; ///< 校验成功
@@ -86,6 +84,7 @@ public: ///< 各页面共享的业务选项
         Preferences objResult; ///< 默认值
         const auto c_objJson=QJsonDocument::fromJson(ReadBytes(Path())).object(); ///< 解析配置
         objResult.m_nTheme=qBound(0,c_objJson["theme"].toInt(2),6); ///< 防止无效下标
+        objResult.faces=EditorFonts::fromJson(c_objJson["fonts"].toObject());
         const auto sizesJson=c_objJson["typography"].toArray();
         for (int i=0;i<objResult.sizes.size() && i<sizesJson.size();++i) {
             objResult.sizes[i]=qBound(i==8?100:8,sizesJson.at(i).toInt(objResult.sizes[i]),i==8?220:64);
@@ -100,10 +99,7 @@ public: ///< 各页面共享的业务选项
         objResult.m_strFolder=c_objJson["folder"].toString(); ///< 本地目录
         objResult.m_strAddress=c_objJson["address"].toString(); ///< 服务地址
         objResult.m_strPin=c_objJson["pin"].toString(); ///< 验证指纹
-        if (c_objJson["keys"].isArray()) ///< 存在自定义配置
-        { // 开始处理
-            objResult.m_lstKeys=c_objJson["keys"].toVariant().toStringList(); ///< 转换键序
-        } // 结束当前作用域
+        objResult.m_lstKeys=restoreShortcuts(c_objJson["keys"].toArray());
         if (!objResult.Error().isEmpty()) ///< 损坏配置
         { // 开始处理
             return Preferences(); ///< 回到安全默认值
@@ -129,6 +125,7 @@ public: ///< 各页面共享的业务选项
             sizesJson.append(size);
         }
         objData["typography"]=sizesJson;
+        objData["fonts"]=faces.toJson();
         objData["margin"]=m_nMargin; ///< 页边距
         objData["fast"]=m_bFast; ///< 轻量模式
         objData["literal"]=m_bLiteral; ///< 语法展开
@@ -149,75 +146,140 @@ public: ///< 各页面共享的业务选项
 class OptionsDialog : public QDialog ///< 分页设置
 { // 开始处理
     Theme colors;
-    QList<std::function<void()>> refreshSwitches;
+    QFormLayout *typographyForm=nullptr;
+    QFormLayout *shortcutForm=nullptr;
     Preferences m_objDraft; ///< 保留取消语义
-    QList<QComboBox*> m_lstEditors; ///< 快捷键选择控件
+    ShortcutPane *shortcuts=nullptr;
     QButtonGroup *themeButtons=nullptr; ///< 主题选择
-    QList<QSpinBox*> sizeEditors;
+    TypographyPane *typography=nullptr;
     QSpinBox *m_pMargin=nullptr; ///< 页边距
+    QPushButton *advanced=nullptr;
     QLineEdit *m_pAddress=nullptr; ///< 服务入口
     QLineEdit *m_pPin=nullptr; ///< 证书指纹
     QLabel *m_pError=nullptr; ///< 保存失败提示
     QStackedWidget *m_pPages=nullptr; ///< 同一时间只显示一页
-    /**
-     * @brief 增加设置页面
-     * @param [IN] _strTitle 页标题
-     * @return 页面布局
-     * @note 增加设置页面
-     */
-    QFormLayout *Page(const QString &_strTitle)
-    { // 开始处理
-        auto *pPage=new QWidget(m_pPages); ///< 页面由容器拥有
-        auto *pForm=new QFormLayout(pPage); ///< 统一排版
-        pForm->setContentsMargins(26,17,26,10); ///< 内容留白
-        pForm->setVerticalSpacing(13); ///< 行距
-        pForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow); ///< 输入框随窗口伸缩
-        auto *pTitle=new QLabel(_strTitle,pPage); ///< 页标题
-        pTitle->setObjectName("heading"); ///< 强调色
-        pForm->addRow(pTitle); ///< 首行
-        m_pPages->addWidget(pPage); ///< 分页管理
-        return pForm; ///< 返回布局
-    } // 结束当前作用域
+    QFormLayout *Page(const QString &title,bool scrollable=true) {
+        auto page=new QWidget(m_pPages);
+        auto form=new QFormLayout(page);
+        form->setContentsMargins(25,14,25,12);
+        form->setVerticalSpacing(12);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        auto heading=new QLabel(title,page);
+        heading->setObjectName("heading");
+        if (title=="字体与排版") {
+            auto bar=new QHBoxLayout();
+            bar->addWidget(heading,1);
+            auto reset=new QPushButton("恢复默认排版",page);
+            reset->setObjectName("resetTypography");
+            reset->setAutoDefault(false);
+            bar->addWidget(reset);
+            connect(reset,&QPushButton::clicked,this,[this] {
+                if (typography) {
+                    typography->reset(Preferences().sizes);
+                }
+            });
+            form->addRow(bar);
+        } else {
+            form->addRow(heading);
+        }
+        if (scrollable) {
+            auto scroll=new QScrollArea(m_pPages);
+            scroll->setObjectName("settingsScroll");
+            scroll->setWidgetResizable(true);
+            scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setWidget(page);
+            m_pPages->addWidget(scroll);
+        } else {
+            m_pPages->addWidget(page);
+        }
+        return form;
+    }
 
-    /**
-     * @brief 向页面增加复选项
-     * @param [IN] _pForm 目标布局
-     * @param [IN] _strText 复选框文字
-     * @param [IN,OUT] _bValue 草稿选项
-     * @return 无
-     * @note 向页面增加复选项
-     */
-    void Check(QFormLayout *_pForm,const QString &_strText,bool &_bValue)
-    { // 开始处理
-        auto *pBox=new QPushButton(_strText,this);
-        pBox->setCheckable(true);
-        pBox->setAutoDefault(false);
-        pBox->setObjectName("prefToggle");
-        pBox->setIconSize(QSize(45,20));
-        auto updateSwitch=[this,pBox](bool on) {
-            QPixmap icon(90,40);
-            icon.setDevicePixelRatio(2);
-            icon.fill(Qt::transparent);
-            QPainter painter(&icon);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(on?colors.m_clrAccent:colors.m_clrMuted);
-            painter.drawRoundedRect(0,1,34,18,6,6);
-            painter.setBrush(colors.m_clrPaper);
-            painter.drawRoundedRect(on?18:3,4,13,12,3,3);
-            painter.end();
-            pBox->setIcon(QIcon(icon));
+    SettingSwitch *addSwitch(QFormLayout *form,const QString &title,const QString &description,bool &value) {
+        auto button=new SettingSwitch(title,description,colors,this);
+        button->setChecked(value);
+        connect(button,&QPushButton::toggled,this,[&value](bool enabled){value=enabled;});
+        form->addRow(button);
+        return button;
+    }
+
+    void networkPage(QFormLayout *form,SettingSwitch *discovery) {
+        auto here=addSwitch(form,"自动发现局域网好友","同网成员可见你的昵称和身份短码，关闭后暂停同网聊天。",m_objDraft.m_bPresence);
+        here->setAccessibleName("局域网自动发现");
+        // 两个入口共用同一份草稿，直到保存时才改变真实的网络状态。
+        connect(here,&QPushButton::toggled,discovery,&QPushButton::setChecked);
+        connect(discovery,&QPushButton::toggled,here,&QPushButton::setChecked);
+        auto guide=new QWidget(this);
+        auto steps=new QGridLayout(guide);
+        steps->setHorizontalSpacing(12);
+        steps->setContentsMargins(5,8,5,8);
+        steps->setVerticalSpacing(14);
+        const QStringList titles{"连接同一网络","查找好友","核对身份"};
+        const QStringList details{"双方登录 PineNote 并开启自动发现，无需填写 IP。",
+                                   "在好友栏打开「局域网 / 加好友」，选择「添加好友」。",
+                                   "核对对方的短码并发送申请，对方同意后即可聊天。"};
+        for (int i=0;i<titles.size();++i) {
+            auto number=new QLabel(QString::number(i+1),guide);
+            number->setObjectName("stepIndex");
+            number->setFixedSize(24,24);
+            number->setAlignment(Qt::AlignCenter);
+            auto title=new QLabel(titles[i],guide);
+            title->setObjectName("fieldLabel");
+            auto hint=new QLabel(details[i],guide);
+            hint->setWordWrap(true);
+            hint->setObjectName("stepDetail");
+            steps->addWidget(number,i,0);
+            steps->addWidget(title,i,1);
+            steps->addWidget(hint,i,2);
+        }
+        steps->setColumnStretch(2,1);
+        auto note=new QLabel("找不到好友时，请检查两台电脑的网络和防火墙设置。",guide);
+        note->setObjectName("settingsHint");
+        note->setWordWrap(true);
+        steps->addWidget(note,3,0,1,3);
+        form->addRow(guide);
+        advanced=new QPushButton(this);
+        advanced->setObjectName("legacyOptions");
+        advanced->setCheckable(true);
+        advanced->setAutoDefault(false);
+        advanced->setCursor(Qt::PointingHandCursor);
+        form->addRow(advanced);
+        m_pAddress=new QLineEdit(m_objDraft.m_strAddress,this);
+        m_pAddress->setObjectName("legacyAddress");
+        m_pAddress->setPlaceholderText("https://主机:18765/pine");
+        m_pPin=new QLineEdit(m_objDraft.m_strPin,this);
+        m_pPin->setObjectName("legacyPin");
+        m_pPin->setPlaceholderText("64 位 SHA-256 指纹，可留空");
+        form->addRow("共享服务地址",m_pAddress);
+        form->addRow("证书指纹",m_pPin);
+        auto toggle=[this,form,guide](bool visible) {
+            advanced->setText(visible?"−   收起原版服务参数  ·  仅保存参数":"+   展开原版服务参数  ·  仅保存参数");
+            form->setRowVisible(guide,!visible);
+            form->setRowVisible(m_pAddress,visible);
+            form->setRowVisible(m_pPin,visible);
         };
-        refreshSwitches.append([pBox,updateSwitch](){updateSwitch(pBox->isChecked());});
-        updateSwitch(_bValue);
-        pBox->setChecked(_bValue);
-        connect(pBox,&QPushButton::toggled,this,updateSwitch); ///< 载入原值
-        connect(pBox,&QPushButton::toggled,this,[&_bValue](bool _bOn) ///< 只修改对话框草稿
-        { // 开始处理
-            _bValue=_bOn; ///< 退出不保存时自动丢弃
-        }); // 结束当前作用域
-        _pForm->addRow(pBox); ///< 加入页面
-    } // 结束当前作用域
+        advanced->setChecked(!m_objDraft.m_strAddress.isEmpty()||!m_objDraft.m_strPin.isEmpty());
+        connect(advanced,&QPushButton::toggled,this,toggle);
+        toggle(advanced->isChecked());
+    }
+
+    void showPage(int index) {
+        // 只为访问过的页面创建字体列表和键位录制器。切换时保留未保存的值。
+        if (index==1&&!typography) {
+            typography=new TypographyPane(colors,m_objDraft.faces,m_objDraft.sizes,this);
+            typographyForm->addRow(typography);
+        }
+        if (index==3&&!shortcuts) {
+            shortcuts=new ShortcutPane(m_objDraft.m_lstKeys,this);
+            shortcuts->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+            shortcutForm->addRow(shortcuts);
+            for (auto key:shortcuts->findChildren<QKeySequenceEdit*>()) {
+                connect(key,&QKeySequenceEdit::keySequenceChanged,m_pError,&QLabel::clear);
+            }
+        }
+        m_pPages->setCurrentIndex(index);
+    }
 
     /**
      * @brief 校验并提交设置
@@ -227,22 +289,41 @@ class OptionsDialog : public QDialog ///< 分页设置
     void Commit()
     { // 开始处理
         m_objDraft.m_nTheme=themeButtons->checkedId(); ///< 读取主题
-        for (int i=0;i<sizeEditors.size();++i) {
-            m_objDraft.sizes[i]=sizeEditors[i]->value();
+        if (typography) {
+            m_objDraft.sizes=typography->sizes();
+            m_objDraft.faces=typography->fonts();
         }
         m_objDraft.m_nMargin=m_pMargin->value(); ///< 读取边距
         m_objDraft.m_strAddress=m_pAddress->text().trimmed(); ///< 地址去空格
         m_objDraft.m_strPin=m_pPin->text().simplified().remove(' ').remove(':').toUpper(); ///< 标准指纹
-        for (int n=0;n<m_lstEditors.size();++n) ///< 收集快捷键
-        { // 开始处理
-            m_objDraft.m_lstKeys[n]=m_lstEditors[n]->currentText(); ///< 显示值即规范键名
-        } // 结束当前作用域
-        const auto c_strIssue=m_objDraft.Error(); ///< 核对冲突
-        if (!c_strIssue.isEmpty()||!m_objDraft.Save()) ///< 无效时保持原窗口
-        { // 开始处理
-            m_pError->setText(c_strIssue.isEmpty()?"无法写入设置文件":c_strIssue); ///< 内联反馈
-            return; ///< 等待更正
-        } // 结束当前作用域
+        if (shortcuts) {
+            m_objDraft.m_lstKeys=shortcuts->keys();
+        }
+        int invalid=-1;
+        const auto problem=shortcutProblem(m_objDraft.m_lstKeys,&invalid);
+        if (!problem.isEmpty()) {
+            showShortcuts();
+            shortcuts->focusIssue(invalid);
+            if (invalid<0) {
+                m_pError->setText(problem);
+            }
+            return;
+        }
+        bool pinIssue=false;
+        const auto issue=m_objDraft.Error(&pinIssue);
+        if (!issue.isEmpty()) {
+            findChild<QListWidget*>("settingsNav")->setCurrentRow(4);
+            advanced->setChecked(true);
+            auto field=pinIssue?m_pPin:m_pAddress;
+            field->setFocus();
+            field->selectAll();
+            m_pError->setText(issue);
+            return;
+        }
+        if (!m_objDraft.Save()) {
+            m_pError->setText("无法写入设置文件");
+            return;
+        }
         accept(); ///< 主窗口应用新设置
     } // 结束当前作用域
 
@@ -277,19 +358,21 @@ public: ///< 设置入口
     } // 结束当前作用域
 
     /**
-     * @brief 构建四页设置窗口
+     * @brief 构建设置窗口
      * @param [IN] _objPrefs 当前设置
      * @param [IN] _objTheme 主题
      * @param [IN] _pParent 所属窗口
      * @return 无
-     * @note 构建四页设置窗口
+     * @note 按需加载排版和快捷键面板
      */
     OptionsDialog(const Preferences &_objPrefs,const Theme &_objTheme,QWidget *_pParent):QDialog(_pParent),colors(_objTheme),m_objDraft(_objPrefs) ///< 局部副本
     { // 开始处理
-        setWindowTitle("PineNote 设置"); ///< 标题
+        setWindowTitle("PineNote 设置");
+        setAttribute(Qt::WA_DontShowOnScreen,_pParent&&_pParent->testAttribute(Qt::WA_DontShowOnScreen)); ///< 标题
         setWindowFlags(Qt::Dialog|Qt::FramelessWindowHint); ///< 关闭系统默认蓝色边框
         setAttribute(Qt::WA_TranslucentBackground); ///< 圆角外侧透明
-        resize(794,546); ///< 初始逻辑尺寸
+        const auto area=(_pParent?_pParent->screen():screen())->availableGeometry().size();
+        resize(QSize(916,590).boundedTo(area-QSize(24,28))); ///< 初始逻辑尺寸
         auto *pBorder=new QVBoxLayout(this); ///< 外层圆角容器
         pBorder->setContentsMargins(0,0,0,0); ///< 不保留系统边距
         auto *pShell=new QFrame(this); ///< 独立边框
@@ -300,7 +383,7 @@ public: ///< 设置入口
         pBody->setSpacing(0); ///< 紧接内容
         auto *pTitleBar=new QWidget(pShell); ///< 可拖动的主题栏
         pTitleBar->setObjectName("titleBar"); ///< 与当前主题一致
-        pTitleBar->setFixedHeight(34); ///< 与原版接近
+        pTitleBar->setFixedHeight(38); ///< 与原版接近
         auto *pBar=new QHBoxLayout(pTitleBar); ///< 横向标题
         pBar->setContentsMargins(10,0,3,0); ///< 边缘间距
         auto *pTree=new QLabel(pTitleBar); ///< 原版松树标记
@@ -308,7 +391,8 @@ public: ///< 设置入口
         pBar->addWidget(pTree); ///< 左侧图案
         pBar->addWidget(new QLabel("PineNote  ·  设置",pTitleBar),1); ///< 标题
         auto *pClose=new QToolButton(pTitleBar); ///< 右侧关闭按钮
-        pClose->setText("×"); ///< 关闭标记
+        pClose->setText("×");
+        pClose->setObjectName("settingsClose"); ///< 关闭标记
         pClose->setAccessibleName("关闭"); ///< 键盘提示
         pClose->setFixedSize(34,30); ///< 点击区域
         connect(pClose,&QToolButton::clicked,this,&QDialog::reject); ///< 与取消一致
@@ -319,223 +403,96 @@ public: ///< 设置入口
         pRoot->setContentsMargins(0,0,0,0); ///< 左栏贴边
         auto *pList=new QListWidget(this); ///< 左侧菜单
         pList->setObjectName("settingsNav");
-        pList->setFixedWidth(174);
+        pList->setFixedWidth(width()<835?144:172);
+        pList->setIconSize(QSize(18,18));
         pList->setSpacing(3); ///< 标准宽度
         const QStringList c_lstTitles={"主题与编辑","字体与排版","好友与账号","快捷键","局域网"}; ///< 原版页面
         const auto c_lstMarks=ReadText(":/navigation.txt").split('\n',Qt::SkipEmptyParts); ///< 复用像素图标
         const QStringList c_lstIcons={c_lstMarks.value(5).trimmed(),"#########/#...#...#/#...#...#/....#..../....#..../....#..../....#..../...###.../.........",c_lstMarks.value(2).trimmed(),"#########/#.......#/#.#.#.#.#/#.......#/#.#.#.#.#/#.......#/#.#####.#/#########","...###.../...#.#.../...###.../....#..../.#######./.#.....#./###...###/#.#...#.#/###...###"}; ///< 设置页点阵
         for (int n=0;n<c_lstTitles.size();++n) ///< 主题菜单
         { // 开始处理
-            auto *pItem=new QListWidgetItem(QIcon(Sprite(c_lstIcons[n],_objTheme.m_clrInk,_objTheme.m_clrMuted)),c_lstTitles[n],pList); ///< 菜单托管
-            pItem->setSizeHint(QSize(130,34)); ///< 统一高度
+            auto *pItem=new QListWidgetItem(QIcon(new PixelIcon(c_lstIcons[n],_objTheme.m_clrInk,_objTheme.m_clrAccent)),c_lstTitles[n],pList); ///< 菜单托管
+            pItem->setSizeHint(QSize(116,38)); ///< 统一高度
         } // 结束当前作用域
         pRoot->addWidget(pList); ///< 左侧
         auto *pRight=new QVBoxLayout(); ///< 内容区域
         pRoot->addLayout(pRight,1); ///< 主列伸展
         m_pPages=new QStackedWidget(this); ///< 切换时保留编辑状态
         pRight->addWidget(m_pPages,1); ///< 占据空余空间
-        auto stepControl=[this](QSpinBox *spin) {
-            auto group=new QWidget(this);
-            auto row=new QHBoxLayout(group);
-            row->setContentsMargins(0,0,0,0);
-            row->setSpacing(3);
-            auto minus=new QToolButton(group);
-            auto plus=new QToolButton(group);
-            minus->setText("−");
-            plus->setText("+");
-            minus->setAccessibleName("减小"+spin->accessibleName());
-            plus->setAccessibleName("增大"+spin->accessibleName());
-            for (auto step:{minus,plus}) {
-                step->setObjectName("stepper");
-                step->setAutoRepeat(true);
-                step->setFixedSize(30,32);
-            }
-            connect(minus,&QToolButton::clicked,spin,&QSpinBox::stepDown);
-            connect(plus,&QToolButton::clicked,spin,&QSpinBox::stepUp);
-            spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-            spin->setAlignment(Qt::AlignCenter);
-            row->addWidget(minus);
-            row->addWidget(spin,1);
-            row->addWidget(plus);
-            return group;
-        };
-        auto *pEdit=Page(c_lstTitles[0]); ///< 编辑选项
+        auto *pEdit=Page(c_lstTitles[0]);
         themeButtons=new QButtonGroup(this);
         auto paletteRow=new QHBoxLayout;
         paletteRow->setSpacing(7);
         const auto palettes=ReadText(":/themes.txt").trimmed().split('\n');
         for (int i=0;i<_objTheme.m_lstNames.size();++i) {
-            const auto parts=palettes.value(i).trimmed().split(' ',Qt::SkipEmptyParts);
-            auto pick=new QToolButton(this);
-            pick->setObjectName("themeChoice");
-            pick->setText(_objTheme.m_lstNames[i]);
-            pick->setCheckable(true);
-            pick->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-            pick->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
-            pick->setIconSize(QSize(48,32));
-            QPixmap swatch(96,64);
-            swatch.setDevicePixelRatio(2);
-            swatch.fill(Qt::transparent);
-            QPainter p(&swatch);
-            p.setRenderHint(QPainter::Antialiasing);
-            auto color=[&](int n){return QColor("#"+parts.value(n));};
-            p.setBrush(color(0));
-            p.setPen(QPen(color(3),0.7));
-            p.drawRoundedRect(1,1,46,30,5,5);
-            p.fillRect(5,5,9,22,color(1));
-            p.fillRect(6,7,7,4,color(4));
-            p.fillRect(18,7,18,4,color(4));
-            p.fillRect(18,15,24,2,color(2));
-            p.fillRect(18,21,19,2,color(3));
-            p.end();
-            pick->setIcon(QIcon(swatch));
+            auto pick=new ThemeChoice(colors,_objTheme.m_lstNames[i],palettes.value(i),this);
             themeButtons->addButton(pick,i);
             pick->setChecked(_objPrefs.m_nTheme==i);
             paletteRow->addWidget(pick,1);
         }
         connect(themeButtons,&QButtonGroup::idClicked,this,[this,pList,pTree,c_lstIcons](int theme) {
+            if (theme==m_objDraft.m_nTheme) {
+                return;
+            }
+            m_objDraft.m_nTheme=theme;
             setUpdatesEnabled(false);
             colors.Apply(theme,this);
             pTree->setPixmap(Sprite("....#..../...###.../..#####../...###.../..#####../.#######./..#####../.#######./#########/....#..../....#....",colors.m_clrAccent,colors.m_clrMuted));
             for (int i=0;i<pList->count();++i) {
-                pList->item(i)->setIcon(QIcon(Sprite(c_lstIcons[i],colors.m_clrInk,colors.m_clrMuted)));
+                pList->item(i)->setIcon(QIcon(new PixelIcon(c_lstIcons[i],colors.m_clrInk,colors.m_clrAccent)));
             }
-            for (auto &updateSwitch:refreshSwitches) {
-                updateSwitch();
+            if (typography) {
+                typography->refresh();
             }
             setUpdatesEnabled(true);
         });
         pEdit->addRow(paletteRow);
-        m_pMargin=new QSpinBox(this); ///< 页边距
-        m_pMargin->setObjectName("margin"); ///< 测试定位
-        m_pMargin->setRange(0,500); ///< 合法范围
-        m_pMargin->setSingleStep(4); ///< 步长
-        m_pMargin->setSuffix(" px"); ///< 单位
-        m_pMargin->setValue(_objPrefs.m_nMargin); ///< 载入数值
-        pEdit->addRow("左右边距（每侧）",stepControl(m_pMargin)); ///< 与旧版一致
-        pEdit->addRow(new QLabel("窗口过窄时自动缩小，保留正文可用宽度。",this)); ///< 说明
-        Check(pEdit,"大文件自动使用轻量源码模式",m_objDraft.m_bFast); ///< 长文
-        Check(pEdit,"保留格式符，不折叠图片和表格",m_objDraft.m_bLiteral); ///< 展开
-        Check(pEdit,"导出图片时仅复制到剪贴板，不弹出保存窗口",m_objDraft.m_bClipboard); ///< 预存导出偏好
-        auto typography=Page(c_lstTitles[1]);
-        auto sizesGrid=new QGridLayout;
-        sizesGrid->setHorizontalSpacing(14);
-        sizesGrid->setVerticalSpacing(9);
-        const QStringList labels={"一级标题","二级标题","三级标题","四级标题","五级标题","六级标题","代码块","正文","行距"};
-        auto sample=new QLabel(this);
-        sample->setObjectName("typePreview");
-        sample->setFixedHeight(123);
-        sample->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-        sample->setTextFormat(Qt::RichText);
-        sample->setAlignment(Qt::AlignVCenter|Qt::AlignLeft);
-        auto showSample=[this,sample,labels](int i){
-            const auto titleSize=sizeEditors[i<6?i:0]->value();
-            const auto bodySize=sizeEditors[7]->value();
-            const auto codeSize=sizeEditors[6]->value();
-            const auto leading=sizeEditors[8]->value();
-            const double total=(titleSize+bodySize+codeSize)*1.8*leading/100.0;
-            const auto scale=qMin(1.0,96.0/total);
-            const auto px=[scale](int pt){return qMax(8,qRound(pt*1.33*scale));};
-            const auto heading=labels[i]+"预览";
-            sample->setText(QString("<div style='line-height:%1%'><b style='font-size:%2px'>松林里的笔记</b>"
-                "<span style='font-size:11px'>&nbsp;&nbsp;&nbsp;%3</span><br>"
-                "<span style='font-size:%4px'>记录今天的灵感，把想法写成文字。</span><br>"
-                "<span style='font-family:Consolas;font-size:%5px'>int count = 42;</span></div>")
-                .arg(leading).arg(px(titleSize)).arg(heading).arg(px(bodySize)).arg(px(codeSize)));
-            sample->setAccessibleName(labels[i]+"预览");
-        };
-        for (int i=0;i<labels.size();++i) {
-            auto editor=new QSpinBox(this);
-            editor->setObjectName("typeSize"+QString::number(i));
-            editor->setRange(i==8?100:8,i==8?220:64);
-            editor->setSingleStep(i==8?5:1);
-            editor->setSuffix(i==8?" %":" pt");
-            editor->setValue(_objPrefs.sizes[i]);
-            editor->setAccessibleName(labels[i]);
-            sizeEditors.append(editor);
-            const int column=3*(i%2);
-            sizesGrid->addWidget(new QLabel(labels[i],this),i/2,column);
-            sizesGrid->addWidget(stepControl(editor),i/2,column+1);
-            connect(editor,&QSpinBox::valueChanged,this,[showSample,i](){showSample(i);});
-        }
-        sizesGrid->setColumnMinimumWidth(2,20);
-        sizesGrid->setColumnStretch(1,1);
-        sizesGrid->setColumnStretch(4,1);
-        auto defaults=new QPushButton("恢复默认排版",this);
-        connect(defaults,&QPushButton::clicked,this,[this,showSample](){
-            const Preferences defaults;
-            for (int i=0;i<sizeEditors.size();++i) {
-                sizeEditors[i]->setValue(defaults.sizes[i]);
-            }
-            showSample(0);
-        });
-        sizesGrid->addWidget(defaults,4,3,1,2);
-        typography->addRow(sizesGrid);
-        typography->addRow(sample);
-        showSample(0);
-        auto *pFriends=Page(c_lstTitles[2]); ///< 账号偏好
-        Check(pFriends,"在此 Windows 用户下自动登录（30 天）",m_objDraft.m_bRemember); ///< 记住会话
-        Check(pFriends,"在导航栏显示申请和消息红点",m_objDraft.m_bAlerts); ///< 导航提醒
-        Check(pFriends,"登录时自动发现局域网好友",m_objDraft.m_bPresence); ///< 隐私
-        pFriends->addRow(new QLabel("开启自动发现后，同网成员可见你的昵称和身份短码。",this)); ///< 明确本阶段边界
-        auto *pKeys=Page(c_lstTitles[3]); ///< 按键配置
-        auto *pGrid=new QGridLayout(); ///< 每行两组
-        const QString c_strLetters="BDEFGHIJKLMNOPQRSTUW"; ///< 排除系统常用组合
-        for (int n=0;n<m_objDraft.m_lstKeys.size();++n) ///< 六个动作
-        { // 开始处理
-            auto *pKey=new QComboBox(this); ///< 只允许白名单
-            for (const QString &strPrefix:QStringList{"Ctrl+","Ctrl+Shift+"}) ///< 两类组合
-            { // 开始处理
-                for (const QChar chKey:c_strLetters) ///< 候选键
-                { // 开始处理
-                    pKey->addItem(strPrefix+chKey); ///< 完整键名
-                } // 结束当前作用域
-            } // 结束当前作用域
-            pKey->setObjectName("shortcut"+QString::number(n)); ///< 按命令索引定位
-            pKey->setCurrentText(m_objDraft.m_lstKeys[n]); ///< 原值
-            m_lstEditors.append(pKey); ///< 后续校验
-            pGrid->addWidget(new QLabel(m_objDraft.m_lstCommands[n],this),n/2,(n%2)*2); ///< 命令名
-            pGrid->addWidget(pKey,n/2,(n%2)*2+1); ///< 选择器
-        } // 结束当前作用域
-        pKeys->addRow(pGrid); ///< 加入快捷键页面
-        auto *pReset=new QPushButton("恢复默认快捷键",this); ///< 仅恢复键位
-        connect(pReset,&QPushButton::clicked,this,[this]() ///< 保留其它设置
-        { // 开始处理
-            const Preferences c_objDefault; ///< 默认配置
-            for (int n=0;n<m_lstEditors.size();++n) ///< 重置键名
-            { // 开始处理
-                m_lstEditors[n]->setCurrentText(c_objDefault.m_lstKeys[n]); ///< 更新选择
-            } // 结束当前作用域
-        }); // 结束当前作用域
-        pKeys->addRow(pReset); ///< 快捷操作
-        auto *pNetwork=Page(c_lstTitles[4]);
-        auto networkNote=new QLabel("两端登录新版后，点击好友页的「局域网 / 加好友」即可查看同网成员，无需填写 IP。若没有发现对方，请确认双方启用了自动发现，并允许 PineNote 通过专用网络防火墙。",this);
-        networkNote->setObjectName("presence");
-        networkNote->setWordWrap(true);
-        pNetwork->addRow(networkNote); ///< 共享地址
-        m_pAddress=new QLineEdit(_objPrefs.m_strAddress,this); ///< 主机地址
-        m_pAddress->setPlaceholderText("https://主机:18765/pine"); ///< 示例
-        m_pPin=new QLineEdit(_objPrefs.m_strPin,this); ///< 证书指纹
-        auto advanced=new QCheckBox("显示原版共享服务设置（仅保存参数）",this);
-        pNetwork->addRow(advanced);
-        pNetwork->addRow("共享服务地址",m_pAddress); ///< 地址项
-        pNetwork->addRow("证书指纹（SHA-256）",m_pPin); ///< 指纹项
-        auto toggleServer=[this,pNetwork](bool visible) {
-            pNetwork->setRowVisible(m_pAddress,visible);
-            pNetwork->setRowVisible(m_pPin,visible);
-        };
-        connect(advanced,&QCheckBox::toggled,this,toggleServer);
-        advanced->setChecked(!_objPrefs.m_strAddress.isEmpty());
-        toggleServer(advanced->isChecked());
-        connect(pList,&QListWidget::currentRowChanged,m_pPages,&QStackedWidget::setCurrentIndex); ///< 无需重建页面
+        auto marginRow=new QHBoxLayout;
+        marginRow->setContentsMargins(1,6,1,6);
+        auto marginText=new QVBoxLayout;
+        marginText->setSpacing(3);
+        auto marginTitle=new QLabel("正文左右边距",this);
+        marginTitle->setObjectName("fieldLabel");
+        marginText->addWidget(marginTitle);
+        auto marginTip=new QLabel("两侧等宽，窄窗口自动缩小。",this);
+        marginTip->setObjectName("settingsHint");
+        marginTip->setWordWrap(true);
+        marginText->addWidget(marginTip);
+        marginRow->addLayout(marginText,1);
+        m_pMargin=new SettingsNumber(this);
+        m_pMargin->setObjectName("margin");
+        m_pMargin->setAccessibleName("正文左右边距");
+        m_pMargin->setRange(0,500);
+        m_pMargin->setSingleStep(4);
+        m_pMargin->setSuffix(" px");
+        m_pMargin->setValue(_objPrefs.m_nMargin);
+        marginRow->addWidget(stepControl(m_pMargin));
+        pEdit->addRow(marginRow);
+        addSwitch(pEdit,"大文件轻量模式","打开大文件时自动切换到源码，减少排版等待。",m_objDraft.m_bFast);
+        addSwitch(pEdit,"保留 Markdown 标记","显示原始格式符，图片和表格也保留源码。",m_objDraft.m_bLiteral);
+        addSwitch(pEdit,"长图仅复制到剪贴板","导出图片后可直接粘贴，跳过另存为窗口。",m_objDraft.m_bClipboard);
+        typographyForm=Page(c_lstTitles[1]);
+        auto *pFriends=Page(c_lstTitles[2]);
+        addSwitch(pFriends,"自动登录",QString("在当前 %1 用户下记住登录状态 30 天。").arg(DesktopPlatform::defaults().accountScope),m_objDraft.m_bRemember);
+        addSwitch(pFriends,"新消息提醒","在侧栏用红点标记好友申请和未读消息。",m_objDraft.m_bAlerts);
+        auto discovery=addSwitch(pFriends,"自动发现局域网好友","登录后查找同网成员，对方可见你的昵称和短码。",m_objDraft.m_bPresence);
+        shortcutForm=Page(c_lstTitles[3],false);
+        networkPage(Page(c_lstTitles[4]),discovery);
+        connect(pList,&QListWidget::currentRowChanged,this,&OptionsDialog::showPage); ///< 无需重建页面
         pList->setCurrentRow(0); ///< 默认进入主题
         auto *pFooter=new QHBoxLayout(); ///< 操作栏
-        pFooter->setContentsMargins(24,6,24,15);
+        pFooter->setContentsMargins(24,10,24,12);
         pFooter->setSpacing(10); ///< 底部间距
         m_pError=new QLabel(this); ///< 校验信息
-        m_pError->setWordWrap(true); ///< 长消息可折行
+        m_pError->setWordWrap(true);
+        m_pError->setObjectName("settingsMessage");
+        for (auto field:{m_pAddress,m_pPin}) {
+            connect(field,&QLineEdit::textChanged,m_pError,&QLabel::clear);
+        } ///< 长消息可折行
+        connect(pList,&QListWidget::currentRowChanged,m_pError,&QLabel::clear);
         pFooter->addWidget(m_pError,1); ///< 留出按钮
-        auto *pCancel=new QPushButton("取消",this); ///< 放弃草稿
+        auto *pCancel=new QPushButton("取消",this);
+        pCancel->setAutoDefault(false); ///< 放弃草稿
         auto *pSave=new QPushButton("保存设置",this); ///< 保存
         pSave->setDefault(true);
         pSave->setObjectName("primary"); ///< 主按钮
@@ -543,7 +500,11 @@ public: ///< 设置入口
         connect(pSave,&QPushButton::clicked,this,&OptionsDialog::Commit); ///< 校验
         pFooter->addWidget(pCancel); ///< 左按钮
         pFooter->addWidget(pSave); ///< 右按钮
-        pRight->addLayout(pFooter); ///< 加入主列
+        pRight->addLayout(pFooter);
+    }
+
+    void showShortcuts() {
+        findChild<QListWidget*>("settingsNav")->setCurrentRow(3);
     } // 结束当前作用域
 }; // 结束当前作用域
 #endif // _PINENOTE_PREFERENCES_H_

@@ -20,6 +20,14 @@ public:
         static const QRegularExpression heading(R"(^ {0,3}(#{1,6})\s+(.+))");
         return heading;
     }
+    static bool possibleMarker(const QTextBlock &block) {
+        if (block.length()<2) {
+            return false;
+        }
+        // 标题和围栏只可能以空白或这三个符号开始，普通长行不需要复制和正则匹配。
+        const auto first=block.document()->characterAt(block.position());
+        return first=='#'||first=='~'||first==QChar(96)||first.isSpace();
+    }
     static bool isMarker(const QString &text) {
         static const QRegularExpression marker(R"(^\s*(?:#{1,6}(?:\s|$)|~{3,}|\x60{3,}))");
         return marker.match(text).hasMatch();
@@ -78,7 +86,7 @@ public:
             return true;
         }
         for (auto block=first;block.isValid();block=block.next()) {
-            if (isMarker(block.text())) {
+            if (possibleMarker(block)&&isMarker(block.text())) {
                 return false;
             }
             if (block==last) {

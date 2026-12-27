@@ -2,7 +2,7 @@
 
 **在同一页写 Markdown、看排版。** 在 Windows 上打开一个 EXE 就能离线写作。按 `Ctrl + S` 保存普通 UTF-8 文件，写完可复制成长图、打印成 PDF，或导出 DOCX 继续编辑。
 
-[下载 Qt 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.27) · [稳定版 v1.1.1](#下载-v111) · [English](README_EN.md)
+[下载 Qt 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28) · [稳定版 v1.1.1](#下载-v111) · [English](README_EN.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -13,7 +13,7 @@
 
 [下载《松林读书会》有声短片 · 40 秒 / 1080p / 可选英文字幕](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [浏览 Qt 源码](PineNoteQt) · [构建与重新链接](PineNoteQt/BUILD.md)
 
-## Qt 预览版
+## Qt 预览版 · 2026-12-28
 
 光标移到文字上，Markdown 标记随之展开。移开光标，正文、任务清单和代码块回到阅读排版。像素工具栏会显示当前的标题级别和格式状态。
 
@@ -27,20 +27,26 @@
 | --- | --- |
 | 写技术笔记 | 展开标题按钮旁的箭头选择 H1–H6。加粗、斜体和行内代码按钮会显示选区的格式，再点一次取消。点击代码块上方的语言标签即可修改。 |
 | 整理长文 | 用可折叠大纲跳转章节，或在本地文件面板按名称搜索。后台读取文件时可按 Esc 取消，大文件可自动使用轻量源码模式。 |
-| 调整阅读节奏 | 七套主题可在设置里预览。各级标题、正文和代码块分别调字号，还能修改行距、页边距与快捷键。 |
-| 直接粘贴到聊天软件 | 打开「设置 → 主题与编辑 → 导出图片时仅复制到剪贴板」。长图支持 PNG、JPG，按排版高度限制为 16,000 像素。 |
+| 调整阅读节奏 | 在「字体与排版」搜索本机字体，为正文、标题和代码分别选字体。H1–H6 可独立调字号，预览会跟随当前设置。 |
+| 直接粘贴到聊天软件 | 打开「设置 → 主题与编辑 → 长图仅复制到剪贴板」。长图支持 PNG、JPG，按排版高度限制为 16,000 像素。 |
 | 打印或继续编辑 | 导出分页 A4 PDF，或用 DOCX 保留可编辑的文字、标题和表格，包含文档内的本地图片。 |
 
+**试试键盘操作**　按 `Ctrl+1` 到 `Ctrl+6` 设置标题，`Ctrl+0` 恢复正文，`Ctrl+Shift+K` 插入代码块，`Ctrl+T` 插入表格。表格内按 `Tab` 和 `Shift+Tab` 换格，`Ctrl+Enter` 在下方增行。按 `F1` 可搜索或修改 31 个命令的键位，重复设置会立即提示。
+
+大文件源码模式先排首屏，输入时只重新排版受影响的段落。正文与源码视图切换时保留阅读位置。查看[这次更新的完整说明](CHANGELOG.md)。
+
 <details>
-<summary>浏览雾蓝和暮色界面、主题选项与排版设置</summary>
+<summary>浏览雾蓝和暮色界面、排版设置与快捷键</summary>
 
 [打开雾蓝编辑器原图](docs/ui/editor.png)
 
 | 雾蓝与七套配色 | 暮色主题预览 |
 | --- | --- |
 | ![主题与编辑选项](docs/ui/settings.png) | ![深色设置页](docs/ui/dark.png) |
-| **独立字号与行距** | **暮色编辑器** |
+| **字体、字号与行距** | **暮色编辑器** |
 | ![字体和排版](docs/ui/type.png) | ![暮色代码块](docs/ui/night.png) |
+| **键位分组与搜索** | **窄屏冲突提示** |
+| ![快捷键页](docs/ui/shortcuts.png) | ![窄窗口标出冲突的标题快捷键](docs/ui/key-warning.png) |
 
 </details>
 

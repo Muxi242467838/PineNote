@@ -9,15 +9,58 @@
  */
 #ifndef _PINENOTE_MARKDOWN_H_ // 防止重复包含
 #define _PINENOTE_MARKDOWN_H_ ///< 头文件保护
+#include "DisplaySpacing.h"
+#include "EditorFonts.h"
+#include "CodeFence.h"
 #include "InlineMarkup.h" // 引入"Base.h"接口
 
 class Markdown : public QSyntaxHighlighter ///< 高亮独立于原始文本及撤销栈
 { // 开始处理
 public: ///< 由编辑器管理状态
     QList<int> sizes{25,21,18,16,15,14,13,14,115};
+    EditorFonts faces;
+    EmptyCodeLines emptyCodeLines;
+    mutable QHash<QRgb,QTextCharFormat> codeFormats;
+    mutable int codeSize=0;
+    mutable QColor codeShade;
+    mutable EditorFonts codeFaces;
     Theme &m_objTheme; ///< 共享主题
     int m_nCaret=-1; ///< 当前展开行
     int m_nOffset=0; ///< 当前段落内偏移
+    // 只缓存光标所在段的边界。编辑、撤销、切换文档都会在重新高亮时重算。
+    QTextBlock trackedBlock;
+    int trackedRevision=-1;
+    QList<InlineSpan> trackedSpans;
+    int stableFrom=0;
+    int stableThrough=-1;
+    bool sameInlineRegion(const QTextBlock &block,int offset) const {
+        return block==trackedBlock&&offset>=stableFrom&&offset<=stableThrough;
+    }
+    QString markerAt(const QTextBlock &block,const QString &text,int first,int last) const {
+        if (m_bPlain||m_bLiteral||trackedBlock!=block||trackedRevision!=block.revision()) {
+            return inlineAt(text,first,last).captured(1);
+        }
+        // 同一行反复拖选时，工具栏直接复用高亮器记录的区间。
+        for (const auto &span:trackedSpans) {
+            if (span.begin>first) {
+                break;
+            }
+            if (span.covers(first,last)) {
+                return span.marker;
+            }
+        }
+        return {};
+    }
+    void trackSpan(int first,int last) {
+        if (m_nOffset<first) {
+            stableThrough=qMin(stableThrough,first-1);
+        } else if (m_nOffset>last) {
+            stableFrom=qMax(stableFrom,last+1);
+        } else {
+            stableFrom=qMax(stableFrom,first);
+            stableThrough=qMin(stableThrough,last);
+        }
+    }
     bool m_bPlain=false; ///< 轻量源码
     bool m_bLiteral=false; ///< 完整标记
     QString m_strRoot; ///< 图片解析目录
@@ -32,6 +75,17 @@ public: ///< 由编辑器管理状态
     Markdown(QTextDocument *_pDoc,Theme &_objTheme):QSyntaxHighlighter(_pDoc),m_objTheme(_objTheme) ///< 文档拥有高亮器
     { // 开始处理
     } // 结束当前作用域
+
+    // 仅在特殊行保存绘制信息。滚动和光标闪烁时不用重新取出整段并匹配语法。
+    struct Decoration final : QTextBlockUserData {
+        enum Kind { Task,Done,Quote,Picture };
+        Kind kind;
+        int checkPosition;
+        int bullet=0;
+        QString imagePath;
+        explicit Decoration(Kind type,int position=-1,QString path={}):
+            kind(type),checkPosition(position),imagePath(std::move(path)) {}
+    };
 
     class TableRow : public QTextBlockUserData ///< 段落负责释放表格元数据
     { // 开始处理
@@ -136,12 +190,25 @@ public: ///< 由编辑器管理状态
      */
     QTextCharFormat Code(const QColor &_clrColor) const
     { // 开始处理
-        QTextCharFormat objFormat; ///< 保留其他段落格式
-        objFormat.setFontFamilies({"Consolas","Microsoft YaHei UI"}); ///< 中英文回退
-        objFormat.setFontPointSize(sizes[6]);
-        objFormat.setBackground(m_objTheme.m_clrShade); ///< 代码底色
-        objFormat.setForeground(_clrColor); ///< 词法颜色
-        return objFormat; ///< 供行内和围栏共用
+        // 同一主题内只有少量词法颜色，避免每个单词都重新解析字体和创建格式。
+        if (codeSize!=sizes[6]||codeShade!=m_objTheme.m_clrShade||codeFaces!=faces) {
+            codeFormats.clear();
+            codeSize=sizes[6];
+            codeShade=m_objTheme.m_clrShade;
+            codeFaces=faces;
+        }
+        const auto key=_clrColor.rgba();
+        const auto cached=codeFormats.constFind(key);
+        if (cached!=codeFormats.cend()) {
+            return cached.value();
+        }
+        QTextCharFormat format;
+        format.setFontFamilies(faces.families(true));
+        format.setFontPointSize(codeSize);
+        format.setBackground(codeShade);
+        format.setForeground(_clrColor);
+        codeFormats.insert(key,format);
+        return format;
     } // 结束当前作用域
 
     /**
@@ -164,7 +231,8 @@ public: ///< 由编辑器管理状态
         objHide.setForeground(Qt::transparent); ///< 原样保留字符
         if (_nStart==0&&_nCount==currentBlock().text().size()&&(currentBlockState()>0||previousBlockState()>0)) ///< 围栏保留真实行高
         { // 开始处理
-            objHide.setFontPointSize(qMax(12,sizes[6])); ///< 用首字符撑开语言标签和底边
+            // 折叠的围栏只需容纳语言徽标，代码字号变大时不应把徽标一起拉高。
+            objHide.setFontPointSize(currentBlockState()>0?qBound(12,sizes[6],16):qBound(9,sizes[6]-3,13)); ///< 用首字符撑开语言标签和底边
             setFormat(0,1,objHide); ///< 透明占位不改原文
             ++_nStart; ///< 跳过首字符
             --_nCount; ///< 其余标记压缩
@@ -205,19 +273,46 @@ public: ///< 由编辑器管理状态
      */
     void highlightBlock(const QString &_strLine) override
     { // 开始处理
-        setCurrentBlockUserData(nullptr); ///< 清除旧表格状态
+        setCurrentBlockUserData(nullptr); ///< 清除原有表格或装饰信息
+        if (!m_bPlain&&_strLine.isEmpty()&&previousBlockState()>0) {
+            const auto code=Code(m_objTheme.m_clrCode);
+            emptyCodeLines.update(document(),currentBlock(),&code);
+        } else {
+            emptyCodeLines.update(document(),currentBlock());
+        }
         if (m_bPlain) ///< 轻量模式跳过解析
         { // 开始处理
+            setBlockSpacing(document(),currentBlock());
             setCurrentBlockState(-1);
             return; ///< 使用编辑器默认样式
         } // 结束当前作用域
         const auto &objTheme=m_objTheme; ///< 共享当前颜色
         int nFence=qMax(0,previousBlockState()); ///< 正数编码围栏种类和长度
         const QString c_strTrim=_strLine.trimmed(); ///< 识别缩进后的围栏
-        const QChar c_chFence=nFence%2?'~':QChar(96); ///< 反引号或波浪号
+        const int opening=nFence>0?0:CodeFence::opening(c_strTrim);
+        // 清单的隐藏前缀使用固定字宽。勾选不会移动文字，折行从正文处开始。
+        static const QRegularExpression taskPattern(R"(^(\s*)[-+*]\s+\[([ xX])\](?:\s|$))");
+        QRegularExpressionMatch task;
+        qreal hanging=0;
+        if (!nFence&&!opening&&_strLine.size()<=4096&&c_strTrim.size()>=5&&
+            (c_strTrim.front()=='-'||c_strTrim.front()=='+'||c_strTrim.front()=='*')) {
+            task=taskPattern.match(_strLine);
+            if (task.hasMatch()&&!m_bLiteral&&currentBlock().blockNumber()!=m_nCaret) {
+                const int size=qBound(6,(sizes[7]+1)/2,11);
+                const QFont font(DesktopPlatform::defaults().codeFont,size);
+                const QFontMetricsF metrics(font);
+                hanging=qMin(96.0,metrics.horizontalAdvance(task.captured(),document()->defaultTextOption()));
+                QTextCharFormat prefix;
+                prefix.setFont(font);
+                prefix.setForeground(Qt::transparent);
+                setFormat(0,task.capturedLength(),prefix);
+            }
+        }
+        // 新行会继承上一个段落的格式，离开清单和围栏时也要清理旧缩进。
+        setBlockSpacing(document(),currentBlock(),!m_bLiteral&&opening>0,hanging);
         if (nFence>0) ///< 代码正文
         { // 开始处理
-            if (c_strTrim.size()>=nFence/2&&c_strTrim==QString(c_strTrim.size(),c_chFence)) ///< 闭合围栏
+            if (CodeFence::closing(c_strTrim,nFence)) ///< 闭合围栏
             { // 开始处理
                 setCurrentBlockState(0); ///< 恢复正文
                 setFormat(0,_strLine.size(),Code(objTheme.m_clrMuted)); ///< 围栏弱化
@@ -228,11 +323,9 @@ public: ///< 由编辑器管理状态
             HighlightCode(_strLine); ///< 执行词法扫描
             return; ///< 不解析代码中的标题
         } // 结束当前作用域
-        static const QRegularExpression s_reFence("^(~{3,}|\\x60{3,})"); ///< 识别两种围栏
-        const auto c_objFence=s_reFence.match(c_strTrim); ///< 检查开始位置
-        if (c_objFence.hasMatch()) ///< 打开代码块
+        if (opening>0) ///< 打开代码块
         { // 开始处理
-            setCurrentBlockState(int(c_objFence.capturedLength()*2)+(c_strTrim.startsWith('~')?1:0)); ///< 记录围栏
+            setCurrentBlockState(opening); ///< 记录围栏
             setFormat(0,_strLine.size(),Code(objTheme.m_clrMuted)); ///< 保留源码颜色
             Hide(0,_strLine.size()); ///< 语言由覆盖层显示
             return; ///< 跳过行内解析
@@ -242,6 +335,18 @@ public: ///< 由编辑器管理状态
         { // 开始处理
             return; ///< 原样展示
         } // 结束当前作用域
+        const bool track=!m_bLiteral&&currentBlock().blockNumber()==m_nCaret;
+        if (track) {
+            trackedBlock=currentBlock();
+            trackedRevision=trackedBlock.revision();
+            trackedSpans.clear();
+            stableFrom=0;
+            stableThrough=int(_strLine.size());
+        }
+        const bool inlineMarkup=mayHaveInlineMarkup(_strLine);
+        if (!inlineMarkup&&!c_strTrim.startsWith('#')&&!_strLine.startsWith("> ")&&!c_strTrim.startsWith('|')) {
+            return;
+        }
         auto *pRow=ParseTable(c_strTrim); ///< 一次解析得到列属性
         if (pRow!=nullptr) ///< 当前行为有效表格
         { // 开始处理
@@ -255,29 +360,29 @@ public: ///< 由编辑器管理状态
 
             QTextCharFormat objTitle; ///< 标题样式
             objTitle.setFontPointSize(sizes[c_objHead.capturedLength(1)-1]); ///< 按级别放大
+            if (!faces.title.isEmpty()) {
+                objTitle.setFontFamilies(faces.families(false,true));
+            }
             objTitle.setFontWeight(QFont::Bold); ///< 强调标题
             objTitle.setForeground(objTheme.m_clrAccent); ///< 主题强调色
             setFormat(0,_strLine.size(),objTitle); ///< 全行着色
             Hide(0,c_objHead.capturedLength()); ///< 折叠前缀
         } // 结束当前作用域
-        static const QRegularExpression s_reTask(R"(^\s*[-+*]\s+\[([ xX])\](?:\s|$))"); ///< 清单标记
-        const auto c_objTask=s_reTask.match(_strLine); ///< 解析完成状态
-        if (c_objTask.hasMatch()) ///< 任务项
-        { // 开始处理
-            QTextCharFormat objDone; ///< 任务样式
-            if (c_objTask.captured(1)!=" ") ///< 已完成
-            { // 开始处理
-                objDone.setFontStrikeOut(true); ///< 删除线
-                objDone.setForeground(objTheme.m_clrMuted); ///< 弱化文本
-                setFormat(c_objTask.capturedLength(),_strLine.size()-c_objTask.capturedLength(),objDone); ///< 仅正文
-            } // 结束当前作用域
-            if (!m_bLiteral&&currentBlock().blockNumber()!=m_nCaret) ///< 留出可点击区域
-            { // 开始处理
-                setFormat(0,c_objTask.capturedLength(),QColor(Qt::transparent)); ///< 保留任务框宽度
-            } // 结束当前作用域
-        } // 结束当前作用域
+        if (task.hasMatch()) {
+            const bool checked=task.captured(2)!=" ";
+            auto mark=new Decoration(checked?Decoration::Done:Decoration::Task,int(task.capturedStart(2)));
+            mark->bullet=int(task.capturedLength(1));
+            setCurrentBlockUserData(mark);
+            if (checked) {
+                QTextCharFormat done;
+                done.setFontStrikeOut(true);
+                done.setForeground(objTheme.m_clrMuted);
+                setFormat(task.capturedLength(),_strLine.size()-task.capturedLength(),done);
+            }
+        }
         if (_strLine.startsWith("> ")) ///< 引用前缀
         { // 开始处理
+            setCurrentBlockUserData(new Decoration(Decoration::Quote));
             setFormat(0,_strLine.size(),objTheme.m_clrCode); ///< 引用文字
             Hide(0,2); ///< 以色条代替前缀
         } // 结束当前作用域
@@ -291,6 +396,7 @@ public: ///< 由编辑器管理状态
                 if (pImage!=nullptr) ///< 文件可读
                 { // 开始处理
                     Hide(0,_strLine.size()); ///< 隐藏源语法
+                    setCurrentBlockUserData(new Decoration(Decoration::Picture,-1,objPic.captured(1)));
                     QTextCharFormat objHeight; ///< 以首字符保留图片高度
                     objHeight.setFontPointSize((pImage->height()+16)*0.75); ///< 预留上下边距
                     objHeight.setForeground(Qt::transparent); ///< 不显示占位符
@@ -303,17 +409,26 @@ public: ///< 由编辑器管理状态
                 Hide(0,_strLine.size()); ///< 绘制层处理单元格
                 QTextCharFormat objCell; ///< 预留表行
                 objCell.setForeground(Qt::transparent); ///< 隐藏竖线
-                objCell.setFontPointSize(pRow->m_bSeparator?1:21); ///< 保持固定行高
+                objCell.setFontPointSize(pRow->m_bSeparator?1:sizes[7]*1.5); ///< 随正文调整表格高度
                 setFormat(0,1,objCell); ///< 保留首字符
                 return; ///< 结束解析
             } // 结束当前作用域
         } // 结束当前作用域
+        if (!inlineMarkup) {
+            return;
+        }
         auto itMatch=inlineSyntax().globalMatch(_strLine);
         while (itMatch.hasNext()) ///< 逐个处理
         { // 开始处理
             auto objMatch=itMatch.next(); ///< 当前标记
             auto strMark=objMatch.captured(1); ///< 起止符
-            int nStart=objMatch.capturedStart(); ///< 位置
+            int nStart=objMatch.capturedStart();
+            if (track) {
+                trackSpan(nStart,int(objMatch.capturedEnd()));
+                if (!strMark.isEmpty()) {
+                    trackedSpans.append({nStart,int(objMatch.capturedEnd()),strMark});
+                }
+            }
             if (strMark.isEmpty()) ///< 超链接
             { // 开始处理
                 setFormat(nStart,objMatch.capturedLength(),objTheme.m_clrAccent); ///< 链接颜色

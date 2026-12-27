@@ -1,46 +1,31 @@
 #pragma once
 #include "LocalUsers.h"
-#include <qt_windows.h>
-#include <dpapi.h>
+#include "DesktopPlatform.h"
+#include <QtCore/QLockFile>
 
-// 只保存 Windows 当前用户保护的随机票据。SQL 库只持有票据摘要。
+// SQL 库只保留摘要和有效期，随机票据交给系统存储。
 class LoginTicket {
     LocalUsers &db;
     QString ticketId;
-    static QString path() {
-        return QDir(DataRoot()).filePath("session.dat");
-    }
-    static QByteArray protect(QByteArray bytes,bool seal) {
-        DATA_BLOB input{DWORD(bytes.size()),reinterpret_cast<BYTE*>(bytes.data())};
-        DATA_BLOB output{};
-        BOOL ok=seal?CryptProtectData(&input,L"PineNote",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output):
-            CryptUnprotectData(&input,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output);
-        sodium_memzero(bytes.data(),bytes.size());
-        if (!ok) {
-            return {};
-        }
-        QByteArray result(reinterpret_cast<char*>(output.pbData),output.cbData);
-        SecureZeroMemory(output.pbData,output.cbData);
-        LocalFree(output.pbData);
-        return result;
+    static QString lockPath(const QString &profile) {
+        return QDir(profile).filePath("session.lock");
     }
     static QString digest(const QByteArray &token) {
         return QString::fromLatin1(QCryptographicHash::hash(token,QCryptographicHash::Sha256).toHex());
     }
-    static QString readId() {
-        QFile file(path());
-        if (!file.open(QIODevice::ReadOnly)||file.size()<1||file.size()>4096) {
+    static QString readId(const QString &profile) {
+        auto token=DesktopPlatform::readSession(profile);
+        if (token.isEmpty()) {
             return {};
         }
-        auto token=protect(file.readAll(),false);
-        const QString id=token.size()==32?digest(token):QString();
+        const auto id=token.size()==DesktopPlatform::sessionBytes?digest(token):QString();
         sodium_memzero(token.data(),token.size());
         return id;
     }
 public:
     explicit LoginTicket(LocalUsers &store):db(store) {}
     bool restore() {
-        auto id=readId();
+        auto id=readId(DataRoot());
         if (id.isEmpty()||!db.Open()) {
             return false;
         }
@@ -58,21 +43,23 @@ public:
         if (db.m_iUser<=0) {
             return false;
         }
-        QByteArray token(32,0);
-        randombytes_buf(token.data(),token.size());
-        auto id=digest(token);
-        auto wrapped=protect(std::move(token),true);
-        QSaveFile file(path());
-        if (wrapped.isEmpty()||!file.open(QIODevice::WriteOnly)||file.write(wrapped)!=wrapped.size()) {
+        const auto profile=DataRoot();
+        QLockFile lock(lockPath(profile));
+        // 新旧窗口切换账号时，读取旧票据与替换必须是同一段操作，不能阻塞界面。
+        if (profile.isEmpty()||!lock.tryLock(0)) {
             return false;
         }
-        const auto oldId=readId();
+        const auto oldId=readId(profile);
+        QByteArray token(DesktopPlatform::sessionBytes,0);
+        randombytes_buf(token.data(),token.size());
+        const auto id=digest(token);
         const auto now=QDateTime::currentMSecsSinceEpoch();
         db.Run("DELETE FROM tickets WHERE expires<=?",{now});
         if (!db.Run("INSERT INTO tickets(sid,id,expires) VALUES(?,?,?)",{id,db.m_iUser,now+30LL*86400000}).isActive()) {
+            sodium_memzero(token.data(),token.size());
             return false;
         }
-        if (!file.commit()) {
+        if (!DesktopPlatform::saveSession(profile,std::move(token))) {
             db.Run("DELETE FROM tickets WHERE sid=?",{id});
             return false;
         }
@@ -86,12 +73,18 @@ public:
         if (ticketId.isEmpty()) {
             return true;
         }
+        const auto profile=DataRoot();
+        QLockFile lock(lockPath(profile));
+        if (profile.isEmpty()||!lock.tryLock(0)) {
+            return false;
+        }
         if (!db.Run("DELETE FROM tickets WHERE sid=?",{ticketId}).isActive()) {
             return false;
         }
         // 其他窗口可能已登录另一个账号。
-        if (readId()==ticketId) {
-            QFile::remove(path());
+        if (readId(profile)==ticketId) {
+            // 数据库已撤销此票据，本地文件暂时被占用也不能阻止用户退出。
+            DesktopPlatform::removeSession(profile);
         }
         ticketId.clear();
         return true;
