@@ -67,6 +67,7 @@ inline PeerAction inspectPeer(QWidget *parent,const Theme &theme,const QString &
     card.body->addWidget(banner);
     auto hint=new QLabel(&card);
     hint->setObjectName("presence");
+    // 好友简介按纯文本显示，保留对方输入的尖括号和链接文字。
     hint->setTextFormat(Qt::PlainText);
     hint->setTextInteractionFlags(Qt::TextSelectableByMouse);
     hint->setWordWrap(true);
@@ -96,6 +97,7 @@ inline PeerAction inspectPeer(QWidget *parent,const Theme &theme,const QString &
             card.accept();
             return;
         }
+        // 删除好友需要再次明确点击确认，默认焦点留在取消按钮。
         other->hide();
         hint->setText("删除后将停止互发消息，未送达的消息也会停止发送。已保存的聊天记录不会被清除。");
         ok->show();

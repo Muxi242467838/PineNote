@@ -1,127 +1,95 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file Base.h
- * @brief 统一主题、像素图标与资源读取
- * @author zaxen
- * @date 2026-12-26
- * @version 开发中
- * @note 统一主题、像素图标与资源读取
- */
-#ifndef _PINENOTE_BASE_H_ // 防止重复包含
-#define _PINENOTE_BASE_H_ ///< 头文件保护
+// Copyright (c) 2026 zaxen
+// 统一主题、像素图标与资源读取。
+#ifndef _PINENOTE_BASE_H_
+#define _PINENOTE_BASE_H_
 #include "DesktopPlatform.h"
-#include <QtWidgets> // 引入<QtWidgets>接口
-#include <QtNetwork> // 引入<QtNetwork>接口
-#include <QtSql> // 引入<QtSql>接口
-#include <QtConcurrent> // 引入<QtConcurrent>接口
-#include <sodium.h> // 引入<sodium.h>接口
-#include <functional> // 引入<functional>接口
+#include <QtWidgets>
+#include <QtNetwork>
+#include <QtSql>
+#include <QtConcurrent>
+#include <sodium.h>
+#include <functional>
 
-/**
- * @brief 读取内嵌资料或本地文件
- * @param [IN] _strPath 文件位置
- * @return 文件内容，打开失败时为空
- * @note 读取内嵌资料或本地文件
- */
+// 自动切换源码模式和正文绘制缓存共用长文判断的两个阈值。
+inline constexpr int largeNoteCharacters=60000;
+inline constexpr int largeNoteLines=1200;
+
 inline QByteArray ReadBytes(const QString &_strPath)
-{ // 开始处理
-    QFile objFile(_strPath); ///< 文件随作用域关闭
-    if (!objFile.open(QIODevice::ReadOnly)) ///< 检查访问权限
-    { // 开始处理
-        return {}; ///< 读取失败
-    } // 结束当前作用域
-    return objFile.readAll(); ///< 读取完整字节
-} // 结束当前作用域
+{
+    QFile objFile(_strPath);
+    if (!objFile.open(QIODevice::ReadOnly))
+    {
+        return {};
+    }
+    return objFile.readAll();
+}
 
-/**
- * @brief 读取文本资源
- * @param [IN] _strPath 资源路径
- * @return 解码后的字符串
- * @note 读取文本资源
- */
 inline QString ReadText(const QString &_strPath)
-{ // 开始处理
-    return QString::fromUtf8(ReadBytes(_strPath)); ///< 统一使用 UTF-8
-} // 结束当前作用域
+{
+    return QString::fromUtf8(ReadBytes(_strPath));
+}
 
-/**
- * @brief 取得独立的数据目录
- * @return 配置路径
- * @note 取得独立的数据目录
- */
+// 验收时用临时目录隔离配置和账号，正常启动沿用本机应用目录。
 inline QString DataRoot()
-{ // 开始处理
-    const QString c_strTest = qEnvironmentVariable("PINE_QT_DATA"); ///< 回归时隔离数据
-    if (!c_strTest.isEmpty()) ///< 指定测试路径
-    { // 开始处理
-        return c_strTest; ///< 不触及旧资料
-    } // 结束当前作用域
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation); ///< 当前用户本地目录
-} // 结束当前作用域
+{
+    const QString c_strTest = qEnvironmentVariable("PINE_QT_DATA");
+    if (!c_strTest.isEmpty())
+    {
+        return c_strTest;
+    }
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+}
 
-/**
- * @brief 把旧版点阵绘制成图标
- * @param [IN] _strRows 点阵编码
- * @param [IN] _clrInk 主色
- * @param [IN] _clrLight 辅色
- * @param [IN] _nUnit 像素倍率
- * @return 透明图标
- * @note 把旧版点阵绘制成图标
- */
+// 每个字符对应一个像素格，点号留空，井号和其余字符分别使用主色与亮色。
 inline QPixmap Sprite(const QString &_strRows,const QColor &_clrInk,const QColor &_clrLight,int _nUnit=2)
-{ // 开始处理
-    const auto c_lstRows = _strRows.split('/'); ///< 按行解释图案
-    QPixmap objImg(c_lstRows.first().size()*_nUnit,c_lstRows.size()*_nUnit); ///< 精确像素大小
-    objImg.fill(Qt::transparent); ///< 透明背景
-    QPainter objPen(&objImg); ///< 栈上画笔
-    for (int nY=0;nY<c_lstRows.size();++nY) ///< 逐行处理
-    { // 开始处理
-        const auto &strRow=c_lstRows[nY]; ///< 不复制行
-        for (int nX=0;nX<strRow.size();++nX) ///< 逐列绘制
-        { // 开始处理
-            if (strRow[nX]!='.') ///< 跳过透明格
-            { // 开始处理
-                objPen.fillRect(nX*_nUnit,nY*_nUnit,_nUnit,_nUnit,strRow[nX]=='#'?_clrInk:_clrLight); ///< 保留双色
-            } // 结束当前作用域
-        } // 结束当前作用域
-    } // 结束当前作用域
-    objPen.end(); ///< 结束绘制
-    return objImg; ///< 返回图标
-} // 结束当前作用域
+{
+    const auto c_lstRows = _strRows.split('/');
+    QPixmap objImg(c_lstRows.first().size()*_nUnit,c_lstRows.size()*_nUnit);
+    objImg.fill(Qt::transparent);
+    QPainter objPen(&objImg);
+    for (int nY=0;nY<c_lstRows.size();++nY)
+    {
+        const auto &strRow=c_lstRows[nY];
+        for (int nX=0;nX<strRow.size();++nX)
+        {
+            if (strRow[nX]!='.')
+            {
+                objPen.fillRect(nX*_nUnit,nY*_nUnit,_nUnit,_nUnit,strRow[nX]=='#'?_clrInk:_clrLight);
+            }
+        }
+    }
+    objPen.end();
+    return objImg;
+}
 
-class Theme ///< 复用原版七色主题
-{ // 开始处理
-public: ///< 颜色供组件读取
-    QColor m_clrPaper; ///< 纸张
-    QColor m_clrPanel; ///< 面板
-    QColor m_clrInk; ///< 正文
-    QColor m_clrMuted; ///< 标记
-    QColor m_clrAccent; ///< 强调
-    QColor m_clrCode; ///< 行内代码
-    QColor m_clrShade; ///< 代码底色
-    QStringList m_lstNames={"青瓷","暖砂","雾蓝","丁香","暮色","纯白","纯黑"}; ///< 主题顺序兼容旧版
-    QMap<QString,QString> m_mapSprites; ///< 工具图标数据
+class Theme
+{
+public:
+    QColor m_clrPaper;
+    QColor m_clrPanel;
+    QColor m_clrInk;
+    QColor m_clrMuted;
+    QColor m_clrAccent;
+    QColor m_clrCode;
+    QColor m_clrShade;
+    // 名称与主题资源按索引对应，调整顺序会改变旧配置选中的主题。
+    QStringList m_lstNames={"青瓷","暖砂","雾蓝","丁香","暮色","纯白","纯黑"};
+    QMap<QString,QString> m_mapSprites;
 
-    /**
-     * @brief 加载主题和工具图标
-     * @param [IN] _nIndex 主题下标
-     * @return 无
-     * @note 加载主题和工具图标
-     */
     void Apply(int _nIndex,QWidget *preview=nullptr)
-    { // 开始处理
-        const auto c_lstLines=ReadText(":/themes.txt").trimmed().split('\n'); ///< 读取原配色
-        const auto c_lstColors=c_lstLines.value(qBound(0,_nIndex,6)).trimmed().split(' '); ///< 保护配置边界
-        QColor *arrColors[]={&m_clrPaper,&m_clrPanel,&m_clrInk,&m_clrMuted,&m_clrAccent,&m_clrCode,&m_clrShade}; ///< 颜色映射
-        for (int n=0;n<7;++n) ///< 依次赋值
-        { // 开始处理
-            *arrColors[n]=QColor("#"+c_lstColors.value(n)); ///< 解析 RGB
-        } // 结束当前作用域
-        const auto c_lstIcons=ReadText(":/sprites.txt").split('\n',Qt::SkipEmptyParts); ///< 加载原点阵
-        for (const QString &strIcon:c_lstIcons) ///< 分离名称和图案
-        { // 开始处理
-            m_mapSprites.insert(strIcon.section('=',0,0),strIcon.section('=',1).trimmed()); ///< 保存图标
-        } // 结束当前作用域
+    {
+        const auto c_lstLines=ReadText(":/themes.txt").trimmed().split('\n');
+        const auto c_lstColors=c_lstLines.value(qBound(0,_nIndex,6)).trimmed().split(' ');
+        QColor *arrColors[]={&m_clrPaper,&m_clrPanel,&m_clrInk,&m_clrMuted,&m_clrAccent,&m_clrCode,&m_clrShade};
+        for (int n=0;n<7;++n)
+        {
+            *arrColors[n]=QColor("#"+c_lstColors.value(n));
+        }
+        const auto c_lstIcons=ReadText(":/sprites.txt").split('\n',Qt::SkipEmptyParts);
+        for (const QString &strIcon:c_lstIcons)
+        {
+            m_mapSprites.insert(strIcon.section('=',0,0),strIcon.section('=',1).trimmed());
+        }
         const QString c_strSheet=QString::fromUtf8(R"CSS(
             QWidget { background:%1; color:%3; font: 10.5pt "%8"; }
             QMainWindow, QDialog, QMessageBox {background:%1;}
@@ -261,12 +229,13 @@ public: ///< 颜色供组件读取
             QToolTip {color:%3;background:%2;border:1px solid %4;}
         )CSS").arg(m_clrPaper.name(),m_clrPanel.name(),m_clrInk.name(),m_clrMuted.name(),m_clrAccent.name(),m_clrShade.name(),QString("rgba(%1,%2,%3,52)").arg(m_clrAccent.red()).arg(m_clrAccent.green()).arg(m_clrAccent.blue()),
             DesktopPlatform::defaults().textFont,DesktopPlatform::defaults().controlFont,
-            QString(m_clrPaper.lightness()<128?"#ffad98":"#ae442c")); ///< 为原生控件统一主题
+            QString(m_clrPaper.lightness()<128?"#ffad98":"#ae442c"));
+        // 设置中的预览只换局部样式，保存主题后才刷新整个应用。
         if (preview) {
             preview->setStyleSheet(c_strSheet);
             return;
         }
-        qApp->setStyleSheet(c_strSheet); ///< 同步所有窗口
-    } // 结束当前作用域
-}; // 结束当前作用域
+        qApp->setStyleSheet(c_strSheet);
+    }
+};
 #endif // _PINENOTE_BASE_H_

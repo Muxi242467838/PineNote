@@ -1,13 +1,9 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file EditingChecks.h
- * @brief 用真实编辑窗口的快捷键分派、光标和布局验证编辑操作
- * @author zaxen
- * @note 隔离运行，不向桌面发送按键
- */
+// Copyright (c) 2026 zaxen
+// 用真实编辑窗口的快捷键分派、光标和布局验证编辑操作。
 #pragma once
 #include <qpa/qwindowsysteminterface.h>
 
+// 清单折行后，勾选框仍应对齐首行，正文的续行缩进保持一致。
 inline int checkWrappedTasks(Theme &theme) {
     Paper edit(theme,nullptr);
     edit.setReadOnly(true);
@@ -53,6 +49,7 @@ inline int checkWrappedTasks(Theme &theme) {
     return 0;
 }
 
+// 按实际坐标点击装饰元素，验证重新高亮后的命中位置。
 inline int checkDecorations(Theme &theme) {
     if (auto issue=checkWrappedTasks(theme)) {
         return issue;
@@ -111,6 +108,7 @@ inline int checkDecorations(Theme &theme) {
     return 0;
 }
 
+// 空代码行输入首字、撤销和切换模式都不应让相邻行跳动。
 inline int checkEmptyCode(Paper &edit) {
     const QString sample="正文\n~~~cpp\nint n;\n\nint i;\n~~~\n结尾";
     auto doc=edit.document();
@@ -282,6 +280,7 @@ inline int checkCodeSpacing(Theme &theme) {
     return checkEmptyCode(edit);
 }
 
+// 通过窗口实际分发按键，核对命令、工具栏选中状态和撤销行为。
 inline int checkEditorKeys(Window &window,Paper &edit) {
     const auto &defaults=DesktopPlatform::defaults();
     if (edit.document()->defaultFont().family()!=defaults.textFont||edit.badgeFont().family()!=defaults.textFont||
@@ -343,6 +342,7 @@ inline int checkEditorKeys(Window &window,Paper &edit) {
             return 293;
         }
     }
+    // 逐级切换标题，重复同一级别时应恢复为普通段落。
     load("标题文字");
     for (int level=1;level<=6;++level) {
         if (!press(Qt::Key_0+level)||edit.toPlainText()!=QString(level,'#')+" 标题文字") {
@@ -391,6 +391,7 @@ inline int checkEditorKeys(Window &window,Paper &edit) {
     if (!press(Qt::Key_K,both)||edit.toPlainText()!="int a;") {
         return 193;
     }
+    // 从空文档插入表格，检查跨列、跨行和表头分隔线的行为。
     load("");
     if (!press(Qt::Key_T)||edit.textCursor().selectedText()!="标题 1"||edit.document()->blockCount()!=4) {
         return 194;
@@ -451,6 +452,55 @@ inline int checkEditorKeys(Window &window,Paper &edit) {
             return 224;
         }
     }
+
+    // 表格的分隔行决定整列对齐。光标留在原行编辑、撤销和重做时也要即时生效。
+    const QString grid="| 春 | 夏 |\n| --- | --- |\n| 晴 | 雨 |\n| 东 | 西 |\n| 山 | 水 |\n"
+                       "| 秋 | 冬 |\n| :---: | --- |\n| 风 | 雪 |";
+    load(grid);
+    auto alignment=[&](int index) {
+        const auto row=TableEditing::row(edit.document()->findBlockByNumber(index));
+        return row?int(row->m_lstAlign.value(0)):-1;
+    };
+    auto changeDivider=[&](const QString &text) {
+        auto cell=QTextCursor(edit.document()->findBlockByNumber(1));
+        cell.movePosition(QTextCursor::EndOfBlock,QTextCursor::KeepAnchor);
+        edit.setTextCursor(cell);
+        edit.insertPlainText(text);
+    };
+    QFile tableLog("ui-table.log");
+    if (!tableLog.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+        return 391;
+    }
+    QTextStream trace(&tableLog);
+    auto inspectTable=[&](const QString &step,int expected) {
+        bool correct=true;
+        trace<<step<<" expected="<<expected<<" actual=";
+        for (int index=0;index<8;++index) {
+            int column=alignment(index);
+            trace<<column<<" ";
+            correct=correct&&column==(index<5?expected:int(Qt::AlignHCenter));
+        }
+        trace<<Qt::endl;
+        return correct;
+    };
+    bool tableOk=inspectTable("start",Qt::AlignLeft);
+    changeDivider("| ---: | --- |");
+    tableOk=inspectTable("changed",Qt::AlignRight)&&tableOk;
+    edit.moveCursor(QTextCursor::End);
+    tableOk=inspectTable("leave",Qt::AlignRight)&&tableOk;
+    edit.undo();
+    tableOk=inspectTable("undo",Qt::AlignLeft)&&tableOk;
+    edit.redo();
+    tableOk=inspectTable("redo",Qt::AlignRight)&&tableOk;
+    changeDivider("| -- | --- |");
+    tableOk=inspectTable("invalid",-1)&&tableOk;
+    changeDivider("| :---: | --- |");
+    tableOk=inspectTable("repair",Qt::AlignHCenter)&&tableOk;
+    trace<<"consistent="<<tableOk<<Qt::endl;
+    if (!tableOk) {
+        return 392;
+    }
+
     const QString tsv="项目\t进度\n排版\t完成\n导出\t待确认";
     load(tsv);
     edit.selectAll();
@@ -503,6 +553,7 @@ inline int checkEditorKeys(Window &window,Paper &edit) {
     if (edit.textCursor().selectedText()!="清晨") {
         return 218;
     }
+    // 中文组词时保留输入法对按键的处理权。
     load("正文");
     QInputMethodEvent composition("pin",{});
     QApplication::sendEvent(&edit,&composition);

@@ -14,6 +14,7 @@ inline int level(qint64 xp) {
 inline int progress(qint64 xp) {
     return level(xp)==cap?step:int(xp%step);
 }
+// 写作成就按累计经验解锁，最后两项分别读取好友和聊天标记。
 inline bool earned(int index,qint64 xp,int flags) {
     if (index<0||index>=names.size()) {
         return false;
@@ -68,8 +69,12 @@ inline void pixels(QPainter &pen,const QString &text,int x,int y,int unit,QColor
         x+=stride*unit;
     }
 }
+inline int barCells(const QRect &rect) {
+    return qBound(10,rect.width()/6,50);
+}
+
 inline void drawBar(QPainter &p,QRect rect,qint64 xp,const Theme &theme) {
-    const int cells=qBound(10,rect.width()/6,50);
+    const int cells=barCells(rect);
     const int value=progress(xp);
     for (int i=0;i<cells;++i) {
         int x=rect.x()+i*rect.width()/cells;
@@ -86,6 +91,21 @@ class LevelBar final : public QAbstractButton {
     const Theme &theme;
     qint64 xp=0;
     bool failed=false;
+
+    // 数字右对齐，进位或切换到错误提示时要同时擦除旧字形。
+    QString counter() const {
+        if (failed) {
+            return QStringLiteral("!");
+        }
+        return level(xp)==cap?QStringLiteral("MAX"):QString::number(progress(xp))+"/1000";
+    }
+    QRect counterRect(const QString &text) const {
+        const int w=textWidth(text,2);
+        return {width()-w-4,5,w,10};
+    }
+    QRect trackRect() const {
+        return {22,20,width()-26,7};
+    }
 public:
     LevelBar(QWidget *parent,const Theme &palette):QAbstractButton(parent),theme(palette) {
         setFixedSize(188,32);
@@ -94,26 +114,60 @@ public:
         hide();
     }
     void setValue(qint64 value,bool error=false) {
-        if (xp==value&&failed==error&&!accessibleDescription().isEmpty()) {
+        const bool initial=accessibleDescription().isEmpty();
+        if (!initial&&xp==value&&failed==error) {
             return;
         }
+        const auto previous=xp;
+        const auto oldText=counter();
         xp=value;
         failed=error;
         const auto label=QString("Lv.%1  ·  累计 %2 XP").arg(level(xp)).arg(xp);
         setAccessibleDescription(label);
         setToolTip(error?"经验待保存，正在重试":label+"  ·  查看成就");
-        update();
+        // 普通输入只更新数字和进度格。满级后累计经验仍写入提示，画面可以复用。
+        if (initial||level(previous)!=level(xp)) {
+            update();
+            return;
+        }
+        QRegion dirty;
+        const auto text=counter();
+        if (text!=oldText) {
+            dirty+=counterRect(oldText).united(counterRect(text)).adjusted(-1,-1,1,1);
+        }
+        const int from=progress(previous);
+        const int to=progress(xp);
+        if (from!=to) {
+            const auto track=trackRect();
+            const int cells=barCells(track);
+            const int left=qMin(from,to)*cells/step;
+            const int right=(qMax(from,to)*cells+step-1)/step;
+            const int x=track.left()+left*track.width()/cells;
+            const int end=track.left()+right*track.width()/cells;
+            dirty+=QRect(x,track.top(),end-x,track.height()).adjusted(-1,-1,1,1);
+        }
+        if (!dirty.isEmpty()) {
+            update(dirty);
+        }
     }
-    void paintEvent(QPaintEvent *) override {
+    void paintEvent(QPaintEvent *event) override {
         QPainter p(this);
         p.fillRect(rect(),theme.m_clrPanel);
-        auto bolt=Sprite("....###/...###./..###../.###.../#######/...###./..###../.###.../##.....",theme.m_clrAccent,theme.m_clrInk);
-        p.drawPixmap(2,7,bolt);
+        const auto &area=event->region();
         const auto number="Lv."+QString::number(level(xp));
-        const auto current=failed?QString("!"):level(xp)==cap?QString("MAX"):QString::number(progress(xp))+"/1000";
-        pixels(p,number,22,5,2,theme.m_clrAccent);
-        pixels(p,current,width()-textWidth(current,2)-4,5,2,theme.m_clrInk);
-        drawBar(p,QRect(22,20,width()-26,7),xp,theme);
+        if (area.intersects(QRect(2,7,14,18))||area.intersects(QRect(22,5,textWidth(number,2),10))) {
+            auto bolt=Sprite("....###/...###./..###../.###.../#######/...###./..###../.###.../##.....",theme.m_clrAccent,theme.m_clrInk);
+            p.drawPixmap(2,7,bolt);
+            pixels(p,number,22,5,2,theme.m_clrAccent);
+        }
+        const auto text=counter();
+        const auto box=counterRect(text);
+        if (area.intersects(box)) {
+            pixels(p,text,box.left(),box.top(),2,theme.m_clrInk);
+        }
+        if (area.intersects(trackRect())) {
+            drawBar(p,trackRect(),xp,theme);
+        }
     }
 };
 
@@ -143,6 +197,7 @@ class Firefall final : public QWidget {
         return {(width()-264)/2,qMin(90,height()/9),264,66};
     }
 
+    // 升级和成就按队列逐个展示。星星分散在各列并错开下落时间。
     void begin() {
         if (waiting.isEmpty()||parentWidget()->isMinimized()) {
             reset();
@@ -187,6 +242,7 @@ public:
                 for (const Star &s:stars) {
                     changed+=starRect(s);
                 }
+                // 两帧区域取并集，擦掉星星原来的位置。
                 update(previous|changed);
                 previous=changed;
             }

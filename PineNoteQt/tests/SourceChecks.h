@@ -91,6 +91,9 @@ inline int checkSourceLayout(Theme &theme) {
         }
     }
     log<<"selected pixel difference="<<different<<Qt::endl;
+    if (different) {
+        return 390;
+    }
 
     auto replace=[&](int block,int count,const QString &text) {
         for (auto document:{doc,other}) {
@@ -166,6 +169,60 @@ inline int checkSourceLayout(Theme &theme) {
     if (!edit.viewport()->rect().intersects(edit.cursorRect().adjusted(-1,0,1,0))) {
         return 386;
     }
+
+    // 同时测字形内部、行间留白和折行边界，比较实际拖选与精确命中的结果。
+    const auto wrapped=QString("雨后的松林，山路旁有一座石桥。").repeated(240)+QString("\n短行").repeated(1240);
+    edit.loadNote(wrapped,true,false);
+    reference.loadNote(wrapped,true,false);
+    auto active=doc->documentLayout();
+    auto native=other->documentLayout();
+    native->documentSize();
+    const auto origin=active->blockBoundingRect(doc->begin()).topLeft();
+    auto paragraph=doc->begin().layout();
+    const int lines=paragraph->lineCount();
+    if (lines<10||lines!=other->begin().layout()->lineCount()) {
+        return 388;
+    }
+    int mismatches=0;
+    int samples=0;
+    for (int n:{0,1,2,lines/2,lines-2,lines-1}) {
+        const auto line=paragraph->lineAt(n);
+        const auto bounds=line.naturalTextRect();
+        const auto end=n+1<lines?paragraph->lineAt(n+1).y():active->blockBoundingRect(doc->begin()).height();
+        for (auto y:{line.y(),bounds.center().y(),bounds.bottom()-0.5,(bounds.bottom()+end)/2,end-0.5}) {
+            for (auto x:{bounds.left()+2,bounds.center().x(),bounds.right()+4}) {
+                for (auto mode:{Qt::FuzzyHit,Qt::ExactHit}) {
+                    const auto point=origin+QPointF(x,y);
+                    const auto actualHit=active->hitTest(point,mode);
+                    const auto expectedHit=native->hitTest(point,mode);
+                    ++samples;
+                    if (actualHit!=expectedHit&&++mismatches<=3) {
+                        log<<"wrap index="<<n<<" y="<<y<<" x="<<x<<" exact="<<(mode==Qt::ExactHit)
+                           <<" actual="<<actualHit<<" expected="<<expectedHit<<" bottom="<<bounds.bottom()<<" next="<<end<<Qt::endl;
+                    }
+                }
+            }
+        }
+    }
+    log<<"wrap lines="<<lines<<" hit_mismatches="<<mismatches<<"/"<<samples<<Qt::endl;
+    if (mismatches) {
+        return 389;
+    }
+
+    // 开头比后文长很多时，拖动滚动条到估算的底部，不能在文尾留下空白页。
+    const auto uneven=(QString("夜晚的林间小路").repeated(14)+"\n").repeated(160)+QString("短行\n").repeated(1320);
+    edit.loadNote(uneven,true,false);
+    active=doc->documentLayout();
+    const auto estimate=active->documentSize().height();
+    const auto endHit=active->hitTest(QPointF(36,estimate-7),Qt::FuzzyHit);
+    const auto afterHit=active->documentSize().height();
+    const auto actualBottom=active->blockBoundingRect(doc->lastBlock()).bottom()+doc->documentMargin();
+    log<<"uneven initial="<<estimate<<" after="<<afterHit<<" bottom="<<actualBottom
+       <<" endOffset="<<doc->characterCount()-1-endHit<<Qt::endl;
+    if (qAbs(afterHit-actualBottom)>1||endHit!=doc->characterCount()-1) {
+        return 393;
+    }
+
     edit.loadNote("简短的正文",false,false);
     if (dynamic_cast<SourceLayout*>(doc->documentLayout())||doc->isModified()||doc->isUndoAvailable()) {
         return 387;

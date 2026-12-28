@@ -1,10 +1,5 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file EditorShortcuts.h
- * @brief 编辑器命令、默认键位和旧配置迁移
- * @author zaxen
- * @note 设置页、工具栏和菜单共用一份键位表
- */
+// Copyright (c) 2026 zaxen
+// 编辑器命令、默认键位和旧配置迁移。
 #pragma once
 #include "Base.h"
 
@@ -238,6 +233,7 @@ class ShortcutPane : public QWidget {
         }
     }
 
+    // 按命令和键位筛选现有输入框，搜索过程中保留未保存的按键。
     void applyFilter() {
         while (auto item=grid->takeAt(0)) {
             delete item;

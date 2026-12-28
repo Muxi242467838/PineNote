@@ -139,6 +139,7 @@ class TypographyPane : public QWidget {
         return panel;
     }
 
+    // 连续调整字号时合并预览请求，切换到行距或正文字号时仍展示上次选中的标题。
     void focusSample(int index) {
         if (index<0||index>=editors.size()) {
             return;

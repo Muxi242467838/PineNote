@@ -1,6 +1,27 @@
 #pragma once
 #include "Base.h"
 
+inline constexpr qsizetype noteChunkSize=256*1024;
+
+// 保存前仍按原始字节核对。复用一块缓冲区，文件变长或内容不一致时立即停止。
+inline bool matchesNoteSnapshot(const QString &path,QByteArrayView expected) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)||file.size()!=expected.size()) {
+        return false;
+    }
+    QByteArray buffer(qMin(noteChunkSize,expected.size()),Qt::Uninitialized);
+    while (!expected.isEmpty()) {
+        const auto length=file.read(buffer.data(),qMin(buffer.size(),expected.size()));
+        if (length<=0||QByteArrayView(buffer.constData(),length)!=expected.first(length)) {
+            return false;
+        }
+        expected=expected.sliced(length);
+    }
+    // 打开文件到比对完成之间，外部程序仍有可能追加内容。
+    char extra;
+    return file.read(&extra,1)==0&&file.error()==QFileDevice::NoError;
+}
+
 struct NoteReadResult {
     QByteArray bytes;
     QString text;
@@ -16,7 +37,7 @@ struct NoteReadResult {
         }
         result.crlf=data.contains("\r\n");
         result.text=QString::fromUtf8(data);
-        result.large=result.text.size()>60000||result.text.count('\n')>=1200;
+        result.large=result.text.size()>largeNoteCharacters||result.text.count('\n')>=largeNoteLines;
         result.bytes=std::move(data);
         return result;
     }
@@ -46,7 +67,7 @@ inline void readNote(QPromise<NoteReadResult> &task,const QString &path) {
     bytes.reserve(qMin(size,qint64(8*1024*1024)));
     task.setProgressRange(0,100);
     while (!task.isCanceled()) {
-        const auto part=file.read(256*1024);
+        const auto part=file.read(noteChunkSize);
         if (file.error()!=QFileDevice::NoError) {
             fail(file.errorString());
             return;

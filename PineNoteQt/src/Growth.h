@@ -32,6 +32,7 @@ class Growth : public QObject {
                 "ON CONFLICT(uid,run_id) DO UPDATE SET typed=max(typed,excluded.typed)",{uid,run,count}).isActive();
         });
     }
+    // 异步落盘只确认启动写入时的计数，写入期间新增加的经验留给下一批。
     void collect() {
         if (inFlight&&write.isFinished()) {
             failed=!write.result();
@@ -87,6 +88,7 @@ public:
         synchronize(false);
         bar->setVisible(user>0&&bar->window()->width()>=760);
     }
+    // 其他窗口的记录计入基线，当前会话的输入始终从内存取，避免重复累加。
     void synchronize(bool celebrate=true) {
         if (user<=0||store.m_iUser!=user) {
             return;
@@ -116,6 +118,7 @@ public:
             saving.start(850);
         }
     }
+    // 退出前先等未完成的写入，必要时再补上最后一批。失败时让窗口保持打开。
     bool flush() {
         for (int i=0;i<2&&confirmed!=typed;++i) {
             startWrite();

@@ -5,6 +5,7 @@ class PaintCounter final : public QObject {
     QWidget *target;
 public:
     QRect observed;
+    QRegion touched;
     int calls=0;
     int whole=0;
     int crossed=0;
@@ -17,6 +18,7 @@ public:
     bool eventFilter(QObject *obj,QEvent *event) override {
         if (obj==target&&event->type()==QEvent::Paint) {
             const auto &region=static_cast<QPaintEvent*>(event)->region();
+            touched|=region;
             ++calls;
             if (region.intersects(observed)) {
                 ++crossed;
@@ -89,6 +91,7 @@ inline int checkPaintRegions(Window &window,Paper &edit) {
         level->setValue(310+i);
         DrainEvents(8);
     }
+    const bool localXp=!paper.crossed&&bar.calls>0&&!bar.whole;
     paper.report(log,"xp_editor",12);
     bar.report(log,"xp_bar",12);
     for (int i=0;i<12;++i) {
@@ -123,19 +126,56 @@ inline int checkPaintRegions(Window &window,Paper &edit) {
     paper.report(log,"pinyin_editor",int(keys.size()));
     bar.report(log,"pinyin_bar",int(keys.size()));
     const bool composing=edit.m_bComposing&&edit.toPlainText()==before&&typed==12;
+    const auto priorCode=doc->documentLayout()->blockBoundingRect(block);
+    auto traceUpdate=QObject::connect(doc->documentLayout(),&QAbstractTextDocumentLayout::update,&paper,[&](const QRectF &rect) {
+        log.write(QString("commit update=[%1,%2]\n").arg(rect.top()).arg(rect.bottom()).toUtf8());
+    });
     QInputMethodEvent commit;
     commit.setCommitString("中文");
     QApplication::sendEvent(&edit,&commit);
     DrainEvents(12);
+    QObject::disconnect(traceUpdate);
+    const auto newCode=doc->documentLayout()->blockBoundingRect(block);
+    log.write(QString("commit code displacement=%1\n").arg(newCode.top()-priorCode.top()).toUtf8());
     paper.report(log,"commit_editor",1);
     bar.report(log,"commit_bar",1);
+    // 对比完整绘制的两帧，位数变化、保存提示和满级时，重绘区都要覆盖所有变化的像素。
+    auto verifyCounter=[&](qint64 xp,bool failed=false) {
+        const auto prior=level->grab().toImage();
+        bar.touched=QRegion();
+        level->setValue(xp,failed);
+        DrainEvents(20);
+        const auto damage=bar.touched;
+        const auto current=level->grab().toImage();
+        const auto scale=current.devicePixelRatio();
+        if (prior.size()!=current.size()||scale<=0) {
+            return false;
+        }
+        for (int y=0;y<current.height();++y) {
+            for (int x=0;x<current.width();++x) {
+                if (prior.pixel(x,y)!=current.pixel(x,y)&&!damage.contains(QPoint(qFloor(x/scale),qFloor(y/scale)))) {
+                    log.write(QString("missed xp=%1 x=%2 y=%3\n").arg(xp).arg(x).arg(y).toUtf8());
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const bool painted=verifyCounter(9)&&verifyCounter(10)&&verifyCounter(37)&&verifyCounter(38)&&
+        verifyCounter(74)&&verifyCounter(75)&&verifyCounter(99)&&verifyCounter(100)&&
+        verifyCounter(999)&&verifyCounter(1000)&&verifyCounter(1013,true)&&verifyCounter(1013)&&
+        verifyCounter(9997999)&&verifyCounter(9998000)&&verifyCounter(9998100);
+    log.write(QString("level damage complete=%1\n").arg(painted).toUtf8());
     edit.m_fnTyped=saved;
     level->setValue(0);
     level->setHidden(wasHidden);
+    if (!localXp||!painted) {
+        return 411;
+    }
     if (!composing||edit.m_bComposing||typed!=14||!edit.toPlainText().contains("开始aaaaaaaaaaaa中文")) {
         return 296;
     }
-    if (!local||block.text()!="int count = 10;"||paper.observed.isEmpty()) {
+    if (!local||block.text()!="int count = 10;"||paper.observed.isEmpty()||!block.layout()->cacheEnabled()) {
         return 297;
     }
     return 0;

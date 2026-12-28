@@ -74,6 +74,7 @@ class FontChoice : public QComboBox {
         setFocus();
     }
 
+    // 搜索时优先指向具体字体，清空关键词后回到已选字体。
     void refreshList() {
         const auto key=search->text().simplified().remove(' ');
         filter->setFilterFixedString(key);
@@ -152,6 +153,7 @@ public:
         }
         composing=false;
         search->clear();
+        // 按当前屏幕的可用空间选择向上或向下展开，避免弹窗被任务栏遮住。
         const auto area=screen()->availableGeometry().adjusted(6,6,-6,-6);
         const auto point=mapToGlobal(QPoint());
         const int top=point.y()-area.top()-4;

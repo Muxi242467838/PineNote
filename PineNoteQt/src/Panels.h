@@ -45,6 +45,7 @@ public:
         body->setSpacing(13);
         column->addLayout(body,1);
     }
+    // 无边框对话框只从标题栏发起系统拖动，保留内容区域的选择和点击。
     bool eventFilter(QObject *target,QEvent *event) override {
         if (target==bar && event->type()==QEvent::MouseButtonPress &&
             static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton && windowHandle()) {
@@ -124,6 +125,7 @@ public:
         auto identity=index.data(Qt::UserRole+4).toString();
         auto action=index.data(Qt::UserRole+1).toString();
         const bool active=opt.state&(QStyle::State_MouseOver|QStyle::State_Selected);
+        // 列表只转换显示文案，账号操作仍使用原始状态。
         const bool pending=action=="已申请";
         const bool invite=action=="申请"||action=="收到申请";
         if (action=="申请") {
@@ -171,6 +173,7 @@ public:
 class MessageDelegate final : public QStyledItemDelegate {
     const Theme &colors;
     QListWidget *list;
+    // 气泡测高和绘制共用换行宽度，连续英文或网址也要留在可见区域内。
     QRect textBounds(const QStyleOptionViewItem &opt,const QModelIndex &index) const {
         const int width=qMax(128,list->viewport()->width()*3/4-32);
         return QFontMetrics(opt.font).boundingRect(QRect(0,0,width,100000),Qt::TextWrapAnywhere|Qt::AlignLeft,index.data().toString());

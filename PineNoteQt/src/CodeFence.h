@@ -1,10 +1,5 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file CodeFence.h
- * @brief 源码、高亮和大纲共用的代码围栏识别
- * @author zaxen
- * @note 与原有高亮状态编码保持一致
- */
+// Copyright (c) 2026 zaxen
+// 源码、高亮和大纲共用的代码围栏识别。
 #pragma once
 #include "Base.h"
 

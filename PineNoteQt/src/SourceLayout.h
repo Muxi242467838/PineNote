@@ -1,10 +1,5 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file SourceLayout.h
- * @brief 大文件源码模式的增量段落排版
- * @author zaxen
- * @note 沿用 Qt 原生字形、换行、选区、光标及预编辑，按修改范围更新纵坐标
- */
+// Copyright (c) 2026 zaxen
+// 大文件源码模式的增量段落排版。
 #pragma once
 #include <QAbstractTextDocumentLayout>
 #include <QPainter>
@@ -79,7 +74,9 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
         auto height=tops.last()+document()->documentMargin();
         if (ready()<blocks) {
             height+=(blocks-ready())*lineEstimate;
-            more.start();
+            if (!more.isActive()) {
+                more.start();
+            }
         } else {
             more.stop();
         }
@@ -89,8 +86,16 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
         }
     }
 
+    // 查询可能先于排版计时器抵达文尾。立即校正估算高度，避免拖到底部时短暂露白。
+    void syncExtent(int previous) {
+        if (ready()>previous&&(ready()==blocks||tops.last()>extent.height())) {
+            publishSize();
+        }
+    }
+
     void ensureY(qreal y) const {
         auto self=const_cast<SourceLayout*>(this);
+        const int previous=ready();
         while (ready()<blocks&&tops.size()>=2&&y>=tops.last()) {
             const auto before=ready();
             self->append(qMin(blocks,before+128));
@@ -98,6 +103,7 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
                 break;
             }
         }
+        self->syncExtent(previous);
     }
 
     void documentChanged(int from,int removed,int added) override {
@@ -113,6 +119,7 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
         const int limit=doc->characterCount()-1;
         auto first=doc->findBlock(qBound(0,from,limit)).blockNumber();
         auto last=doc->findBlock(qBound(0,from+added,limit)).blockNumber();
+        // 段落索引失效、可用宽度变化或全文替换时，从首屏重新建立高度表。
         const bool rebuild=tops.size()<2||from<0||first<0||last<first||last-delta<first||
             last-delta+1>=tops.size()||width+2*margin!=extent.width()||
             (from==0&&added>=limit&&removed==0);
@@ -132,6 +139,7 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
             emit update();
             return;
         }
+        // 用旧末端坐标计算本次编辑的高度差，后续段落只平移，不重新断行。
         const qreal oldEnd=tops[last-delta+1];
         if (delta>0) {
             tops.insert(first+1,delta,0.0);
@@ -158,6 +166,7 @@ class SourceLayout final : public QAbstractTextDocumentLayout {
     }
 
 public:
+    // 每批排版完成后把控制权交还给事件循环，让滚动和按键先得到响应。
     explicit SourceLayout(QTextDocument *doc):QAbstractTextDocumentLayout(doc) {
         more.setSingleShot(true);
         more.setInterval(5);
@@ -181,10 +190,9 @@ public:
         const int i=block.blockNumber();
         if (i>=ready()&&i<blocks&&!tops.isEmpty()) {
             auto self=const_cast<SourceLayout*>(this);
+            const int previous=ready();
             self->append(i+1);
-            if (ready()==blocks||tops.last()>extent.height()) {
-                self->publishSize();
-            }
+            self->syncExtent(previous);
         }
         if (i<0||i+1>=tops.size()) {
             return {};
@@ -193,6 +201,7 @@ public:
         return {margin,tops[i],extent.width()-2*margin,tops[i+1]-tops[i]};
     }
 
+    // 先用段落高度表定位文本块，再把视图坐标换成段内行坐标。
     int hitTest(const QPointF &point,Qt::HitTestAccuracy accuracy) const override {
         if (tops.size()<2) {
             return accuracy==Qt::ExactHit?-1:0;
@@ -204,25 +213,45 @@ public:
             }
             return point.y()<tops.first()?0:document()->characterCount()-1;
         }
-        const auto block=document()->findBlockByNumber(indexAt(point.y()));
+        const int index=indexAt(point.y());
+        const auto block=document()->findBlockByNumber(index);
         if (!block.isValid()) {
             return -1;
         }
-        const auto local=point-blockBoundingRect(block).topLeft();
-        auto layout=block.layout();
-        int n=layout->lineCount()-1;
-        if (n<0) {
-            return block.position();
+        const auto local=point-QPointF(document()->documentMargin(),tops[index]);
+        const auto layout=block.layout();
+        const int count=layout->lineCount();
+        if (!count) {
+            return accuracy==Qt::ExactHit?-1:block.position();
         }
-        while (n&&layout->lineAt(n).y()>local.y()) {
-            --n;
+
+        // 长段落可能折成上千行。行顶坐标单调递增，拖选时只需二分定位。
+        int first=0;
+        int end=count;
+        while (first+1<end) {
+            const int middle=first+(end-first)/2;
+            if (layout->lineAt(middle).y()<=local.y()) {
+                first=middle;
+            } else {
+                end=middle;
+            }
         }
-        const auto line=layout->lineAt(n);
+
+        const auto line=layout->lineAt(first);
+        const auto bounds=line.naturalTextRect();
         if (accuracy==Qt::ExactHit) {
-            if (!line.naturalTextRect().contains(local)) {
+            if (local.y()>=bounds.bottom()||local.x()<bounds.left()||local.x()>bounds.right()) {
                 return -1;
             }
             return block.position()+line.xToCursor(local.x(),QTextLine::CursorOnCharacter);
+        }
+
+        // 点在行距内时停到折行交界处。超过末行整像素边界才进入下一段。
+        if (local.y()>=bounds.bottom()) {
+            if (first==count-1&&local.y()>line.y()+qCeil(bounds.height())) {
+                return qMin(block.position()+block.length(),document()->characterCount()-1);
+            }
+            return block.position()+line.textStart()+line.textLength();
         }
         return block.position()+line.xToCursor(local.x());
     }
@@ -242,6 +271,7 @@ public:
         for (int i=first;i<=last&&block.isValid();++i,block=block.next()) {
             const QPointF pos(margin,tops[i]);
             auto layout=block.layout();
+            // 选区位置从文档坐标换算到当前段落，保留整行选中的特殊格式。
             QList<QTextLayout::FormatRange> selected;
             const int begin=block.position();
             for (const auto &item:context.selections) {
@@ -258,6 +288,7 @@ public:
             }
             layout->draw(painter,pos,selected,clip);
             int caret=context.cursorPosition-begin;
+            // Qt 用负值编码预编辑光标，绘制时还原到候选串内的位置。
             if (context.cursorPosition < -1&&!layout->preeditAreaText().isEmpty()) {
                 caret=layout->preeditAreaPosition()-context.cursorPosition-2;
             }

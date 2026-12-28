@@ -1,14 +1,7 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file Editor.h
- * @brief 静态插件、导航、设置与混排编辑回归
- * @author zaxen
- * @date 2026-12-26
- * @version 开发中
- * @note 静态插件、导航、设置与混排编辑回归
- */
-#ifndef _PINENOTE_EDITOR_H_ // 防止重复包含
-#define _PINENOTE_EDITOR_H_ ///< 头文件保护
+// Copyright (c) 2026 zaxen
+// 静态插件、导航、设置与混排编辑回归。
+#ifndef _PINENOTE_EDITOR_H_
+#define _PINENOTE_EDITOR_H_
 #include <QtCore/private/qzipreader_p.h>
 inline void DrainEvents(int);
 #include "EditingChecks.h"
@@ -70,6 +63,7 @@ inline int checkExports(Paper &source) {
     if (!mixed.write("export-check.docx",error)||!mixed.write("export-check.pdf",error)) {
         return 124;
     }
+    // 逐项解析导出的 Word 文档，检查压缩包内的 XML 是否完整。
     QZipReader zip("export-check.docx");
     const auto xml=zip.fileData("word/document.xml");
     if (!xml.contains("<w:tbl>")||!xml.contains("Heading1")||!xml.contains("int n = 1 &lt; 2;")||
@@ -98,20 +92,16 @@ inline int checkExports(Paper &source) {
     return 0;
 }
 
-/**
- * @brief 验证隔离账号和双向消息
- * @return 零表示通过
- * @note 验证隔离账号和双向消息
- */
+// 测试账号和消息只写入隔离目录，覆盖授权前后的双向收发。
 inline int CheckLocalUsers()
-{ // 开始处理
-    LocalUsers objOne; ///< 首位用户
-    LocalUsers objTwo; ///< 第二位用户
-    const QString c_strPassword=QUuid::createUuid().toString(); ///< 随机临时口令
-    if (!objOne.Authenticate("test_one",c_strPassword,"甲",true)||!objTwo.Authenticate("test_two",c_strPassword,"乙",true)) ///< 独立账号库
-    { // 开始处理
-        return 81; ///< 注册失败
-    } // 结束当前作用域
+{
+    LocalUsers objOne;
+    LocalUsers objTwo;
+    const QString c_strPassword=QUuid::createUuid().toString();
+    if (!objOne.Authenticate("test_one",c_strPassword,"甲",true)||!objTwo.Authenticate("test_two",c_strPassword,"乙",true))
+    {
+        return 81;
+    }
     LoginTicket savedLogin(objOne);
     LocalUsers returning;
     LoginTicket resumed(returning);
@@ -122,34 +112,35 @@ inline int CheckLocalUsers()
     if (auto result=checkSessionChanges(objOne,objTwo)) {
         return result;
     }
-    const auto c_iOne=objOne.m_iUser; ///< 第一位
-    const auto c_iTwo=objTwo.m_iUser; ///< 第二位
-    if (objOne.Change(c_iOne,"申请")||!objOne.Change(c_iTwo,"申请")||objTwo.Change(c_iOne,"申请")) ///< 重复和自加保护
-    { // 开始处理
-        return 82; ///< 关系检查失败
-    } // 结束当前作用域
-    if (objOne.Change(c_iTwo,"同意")||objOne.Change(c_iTwo,"发送","禁止")||!objTwo.Change(c_iOne,"同意")) ///< 仅接收方同意
-    { // 开始处理
-        return 83; ///< 授权错误
-    } // 结束当前作用域
-    if (!objOne.Change(c_iTwo,"发送","你好")||!objTwo.Change(c_iOne,"发送","收到")) ///< 双向消息
-    { // 开始处理
-        return 84; ///< 发送失败
-    } // 结束当前作用域
-    if (objOne.Authenticate("test_one","wrong-pass","",false)||objOne.m_iUser!=0||!objOne.Authenticate("test_one",c_strPassword,"",false)||objOne.m_iUser!=c_iOne) ///< 登录验证
-    { // 开始处理
-        return 85; ///< 账号未正确恢复
-    } // 结束当前作用域
-    auto objRows=objOne.Run("SELECT body FROM chat WHERE sender=? AND target=?",{c_iTwo,c_iOne}); ///< 检查落库
-    if (!objRows.next()||objRows.value(0).toString()!="收到") ///< 中文内容
-    { // 开始处理
-        return 86; ///< 会话异常
-    } // 结束当前作用域
-    auto objAwards=objTwo.Run("SELECT flags FROM social_awards WHERE uid=?",{c_iOne}); ///< 检查联动
-    if (!objAwards.next()||objAwards.value(0).toInt()!=3) ///< 首次好友和聊天
-    { // 开始处理
-        return 87; ///< 触发器失败
-    } // 结束当前作用域
+    const auto c_iOne=objOne.m_iUser;
+    const auto c_iTwo=objTwo.m_iUser;
+    if (objOne.Change(c_iOne,"申请")||!objOne.Change(c_iTwo,"申请")||objTwo.Change(c_iOne,"申请"))
+    {
+        return 82;
+    }
+    if (objOne.Change(c_iTwo,"同意")||objOne.Change(c_iTwo,"发送","禁止")||!objTwo.Change(c_iOne,"同意"))
+    {
+        return 83;
+    }
+    if (!objOne.Change(c_iTwo,"发送","你好")||!objTwo.Change(c_iOne,"发送","收到"))
+    {
+        return 84;
+    }
+    if (objOne.Authenticate("test_one","wrong-pass","",false)||objOne.m_iUser!=0||!objOne.Authenticate("test_one",c_strPassword,"",false)||objOne.m_iUser!=c_iOne)
+    {
+        return 85;
+    }
+    auto objRows=objOne.Run("SELECT body FROM chat WHERE sender=? AND target=?",{c_iTwo,c_iOne});
+    if (!objRows.next()||objRows.value(0).toString()!="收到")
+    {
+        return 86;
+    }
+    auto objAwards=objTwo.Run("SELECT flags FROM social_awards WHERE uid=?",{c_iOne});
+    if (!objAwards.next()||objAwards.value(0).toInt()!=3)
+    {
+        return 87;
+    }
+    // 同时检查升级边界、满级后的进度和隐藏成就的解锁时机。
     if (Writing::level(999)!=1||Writing::level(1000)!=2||Writing::level(998000)!=999||
         Writing::level(9998000)!=9999||Writing::level(18000000)!=9999||
         Writing::detail(11,9997999)!="未知"||Writing::earned(11,9997999,0)||
@@ -162,23 +153,24 @@ inline int CheckLocalUsers()
     if (objOne.Run("INSERT INTO typing_runs VALUES(?,'fixture',998000)",{c_iOne}).numRowsAffected()!=1) {
         return 116;
     }
-    const auto c_bufRoot=qgetenv("PINE_QT_DATA"); ///< 保存隔离目录
-    const auto c_strOld=QDir(DataRoot()).filePath("accounts-qt.sqlite"); ///< 仅以测试数据模拟原版
-    LocalUsers objLeft; ///< 第一台设备
-    LocalUsers objRight; ///< 第二台设备
-    qputenv("PINE_QT_DATA",c_bufRoot+"/left"); ///< 隔离甲
-    const bool c_bLeft=objLeft.Legacy("test_one",c_strPassword,c_strOld); ///< 验证旧凭证
-    qputenv("PINE_QT_DATA",c_bufRoot+"/right"); ///< 隔离乙
-    const bool c_bRight=objRight.Legacy("test_two",c_strPassword,c_strOld); ///< 第二个原版账号
-    qputenv("PINE_QT_DATA",c_bufRoot); ///< 恢复环境
-    Nearby objA(objLeft); ///< 甲会话
-    Nearby objB(objRight); ///< 乙会话
-    if (!c_bLeft||!c_bRight||objLeft.m_iUser!=objRight.m_iUser||!objA.Start()||!objB.Start()) ///< 不同设备本机编号一致
-    { // 开始处理
-        return 90; ///< 身份初始化失败
-    } // 结束当前作用域
-    objA.Deliver(objB); ///< 发现甲
-    objB.Deliver(objA); ///< 发现乙
+    // 两端各用一份数据库，验证不同设备上相同本地编号不会混淆身份。
+    const auto c_bufRoot=qgetenv("PINE_QT_DATA");
+    const auto c_strOld=QDir(DataRoot()).filePath("accounts-qt.sqlite");
+    LocalUsers objLeft;
+    LocalUsers objRight;
+    qputenv("PINE_QT_DATA",c_bufRoot+"/left");
+    const bool c_bLeft=objLeft.Legacy("test_one",c_strPassword,c_strOld);
+    qputenv("PINE_QT_DATA",c_bufRoot+"/right");
+    const bool c_bRight=objRight.Legacy("test_two",c_strPassword,c_strOld);
+    qputenv("PINE_QT_DATA",c_bufRoot);
+    Nearby objA(objLeft);
+    Nearby objB(objRight);
+    if (!c_bLeft||!c_bRight||objLeft.m_iUser!=objRight.m_iUser||!objA.Start()||!objB.Start())
+    {
+        return 90;
+    }
+    objA.Deliver(objB);
+    objB.Deliver(objA);
     QListWidget people;
     const auto peerCode=QString::fromLatin1(objB.m_bufPublic.toHex().left(10));
     if (objA.List(&people,peerCode)!=1||people.count()!=1||people.item(0)->data(Qt::UserRole+3).toByteArray()!=objB.m_bufPublic) {
@@ -188,28 +180,28 @@ inline int CheckLocalUsers()
     if (!objA.m_lstPackets.isEmpty()) {
         return 112;
     }
-    if (!objA.Invite(objB.m_bufPublic)||objA.Invite(objB.m_bufPublic)) ///< 发出并阻止重复申请
-    { // 开始处理
-        return 91; ///< 申请状态无效
-    } // 结束当前作用域
-    objA.Deliver(objB); ///< 传递密文
-    auto objRequest=objRight.Run("SELECT sender FROM links WHERE target=? AND accepted=0",{objRight.m_iUser}); ///< 确认收件人
-    if (!objRequest.next()) ///< 申请未到
-    { // 开始处理
-        return 92; ///< 接收失败
-    } // 结束当前作用域
-    const auto c_iSender=objRequest.value(0).toLongLong(); ///< 对端身份
-    objRequest.finish(); ///< 释放查询
-    if (!objB.Change(c_iSender,"同意")) ///< 确认关系
-    { // 开始处理
-        return 93; ///< 确认失败
-    } // 结束当前作用域
-    objB.Deliver(objA); ///< 接收同意
-    auto objFriend=objLeft.Run("SELECT target FROM links WHERE accepted=1 AND sender=?",{objLeft.m_iUser}); ///< 另一端也应生效
-    if (!objFriend.next()) ///< 缺少关系
-    { // 开始处理
-        return 94; ///< 同步失败
-    } // 结束当前作用域
+    if (!objA.Invite(objB.m_bufPublic)||objA.Invite(objB.m_bufPublic))
+    {
+        return 91;
+    }
+    objA.Deliver(objB);
+    auto objRequest=objRight.Run("SELECT sender FROM links WHERE target=? AND accepted=0",{objRight.m_iUser});
+    if (!objRequest.next())
+    {
+        return 92;
+    }
+    const auto c_iSender=objRequest.value(0).toLongLong();
+    objRequest.finish();
+    if (!objB.Change(c_iSender,"同意"))
+    {
+        return 93;
+    }
+    objB.Deliver(objA);
+    auto objFriend=objLeft.Run("SELECT target FROM links WHERE accepted=1 AND sender=?",{objLeft.m_iUser});
+    if (!objFriend.next())
+    {
+        return 94;
+    }
     people.clear();
     if (objA.List(&people,{})!=1||people.count()!=0) {
         return 166;
@@ -223,24 +215,26 @@ inline int CheckLocalUsers()
     if (!peerLevel.next()||peerLevel.value(0).toInt()!=999) {
         return 113;
     }
-    const auto c_iTarget=objFriend.value(0).toLongLong(); ///< 远端身份
-    objFriend.finish(); ///< 释放查询
-    if (!objA.Change(c_iTarget,"发送","你好，局域网")||objA.m_lstPackets.isEmpty()) ///< 聊天加密
-    { // 开始处理
-        return 95; ///< 发信失败
-    } // 结束当前作用域
-    const auto c_bufPacket=objA.m_lstPackets.last(); ///< 原始密文
-    objA.m_lstPackets.append(c_bufPacket); ///< 模拟重传
-    objA.Deliver(objB); ///< 投递两次
-    objB.Deliver(objA); ///< 确认投递
-    auto objChat=objRight.Run("SELECT count(*) FROM chat WHERE body='你好，局域网'",{}); ///< 中文消息去重
-    if (!objChat.next()||objChat.value(0).toInt()!=1||objLeft.Run("SELECT 1 FROM lan_events WHERE status='msg'",{}).next()) ///< 确认重试已结束
-    { // 开始处理
-        return 96; ///< 投递异常
-    } // 结束当前作用域
+    const auto c_iTarget=objFriend.value(0).toLongLong();
+    objFriend.finish();
+    if (!objA.Change(c_iTarget,"发送","你好，局域网")||objA.m_lstPackets.isEmpty())
+    {
+        return 95;
+    }
+    // 重复投递同一消息，收件方只保留一条，回执清除发送队列。
+    const auto c_bufPacket=objA.m_lstPackets.last();
+    objA.m_lstPackets.append(c_bufPacket);
+    objA.Deliver(objB);
+    objB.Deliver(objA);
+    auto objChat=objRight.Run("SELECT count(*) FROM chat WHERE body='你好，局域网'",{});
+    if (!objChat.next()||objChat.value(0).toInt()!=1||objLeft.Run("SELECT 1 FROM lan_events WHERE status='msg'",{}).next())
+    {
+        return 96;
+    }
     objFriend.finish();
     objChat.finish();
     peerLevel.finish();
+    // 解除关系的通知可重试，但迟到的旧通知不能破坏重新建立的关系。
     if (!objA.Change(c_iTarget,"删除")||objA.Change(c_iTarget,"发送","不允许")||objA.m_lstPackets.isEmpty()) {
         return 160;
     }
@@ -306,39 +300,35 @@ inline int CheckLocalUsers()
     if (!restored.next()||restored.value(0).toLongLong()!=998000) {
         return 115;
     }
-    return 0; ///< 本地业务通过
-} // 结束当前作用域
+    return 0;
+}
 
-/**
- * @brief 验证六种格式与混合标记
- * @return 零表示通过
- * @note 验证六种格式与混合标记
- */
+// 连续执行两次应恢复原文，混合标记只切换指定的那一层。
 inline int CheckFormats()
-{ // 开始处理
-    QTextEdit objEdit; ///< 临时编辑器
-    const QString c_strFence="\n~~~\n"; ///< 测试多行标记
-    for (const auto &strMark:QStringList{"**","*",QString(QChar(96)),"## ","> ",c_strFence}) ///< 全部动作
-    { // 开始处理
-        const QString c_strTail=strMark.endsWith(' ')?QString():strMark; ///< 行前缀无后缀
-        for (const auto &strInput:QStringList{"","原文","甲\n乙"}) ///< 插入点和多段
-        { // 开始处理
-            objEdit.setPlainText(strInput); ///< 重置
-            objEdit.selectAll(); ///< 整段
-            ToggleFormat(objEdit,strMark,c_strTail); ///< 打开
-            const QString c_strOn=objEdit.toPlainText(); ///< 已应用格式
-            ToggleFormat(objEdit,strMark,c_strTail); ///< 关闭
-            if (objEdit.toPlainText()!=strInput||c_strOn==strInput) ///< 比较正文
-            { // 开始处理
-                return 72; ///< 开关失效
-            } // 结束当前作用域
-            objEdit.undo(); ///< 恢复开启
-            if (objEdit.toPlainText()!=c_strOn) ///< 只能撤销一步
-            { // 开始处理
-                return 73; ///< 分组错误
-            } // 结束当前作用域
-        } // 结束当前作用域
-    } // 结束当前作用域
+{
+    QTextEdit objEdit;
+    const QString c_strFence="\n~~~\n";
+    for (const auto &strMark:QStringList{"**","*",QString(QChar(96)),"## ","> ",c_strFence})
+    {
+        const QString c_strTail=strMark.endsWith(' ')?QString():strMark;
+        for (const auto &strInput:QStringList{"","原文","甲\n乙"})
+        {
+            objEdit.setPlainText(strInput);
+            objEdit.selectAll();
+            ToggleFormat(objEdit,strMark,c_strTail);
+            const QString c_strOn=objEdit.toPlainText();
+            ToggleFormat(objEdit,strMark,c_strTail);
+            if (objEdit.toPlainText()!=strInput||c_strOn==strInput)
+            {
+                return 72;
+            }
+            objEdit.undo();
+            if (objEdit.toPlainText()!=c_strOn)
+            {
+                return 73;
+            }
+        }
+    }
     for (const QString &marker:QStringList{"***","___","__","**",QString(2,QChar(96))}) {
         objEdit.setPlainText(marker+"正文"+marker);
         auto caret=objEdit.textCursor();
@@ -370,39 +360,27 @@ inline int CheckFormats()
     if (objEdit.toPlainText()!="### 原标题") {
         return 108;
     }
-    objEdit.setPlainText("**测试**"); ///< 粗体文本
-    auto objCursor=objEdit.textCursor(); ///< 定位
-    objCursor.setPosition(3); ///< 词中
-    objEdit.setTextCursor(objCursor); ///< 无选区
-    ToggleFormat(objEdit,"**","**"); ///< 解除
-    if (objEdit.toPlainText()!="测试"||objEdit.textCursor().position()!=1) ///< 光标稳定
-    { // 开始处理
-        return 74; ///< 词中删除失败
-    } // 结束当前作用域
-    return 0; ///< 格式正常
-} // 结束当前作用域
+    objEdit.setPlainText("**测试**");
+    auto objCursor=objEdit.textCursor();
+    objCursor.setPosition(3);
+    objEdit.setTextCursor(objCursor);
+    ToggleFormat(objEdit,"**","**");
+    if (objEdit.toPlainText()!="测试"||objEdit.textCursor().position()!=1)
+    {
+        return 74;
+    }
+    return 0;
+}
 
 
-/**
- * @brief 在隔离的事件循环等待界面提交
- * @param [IN] _nMs 最长等待时间
- * @return 无
- * @note 在隔离的事件循环等待界面提交
- */
+// 等待异步扫描和界面回调，期间继续处理主线程事件。
 inline void DrainEvents(int _nMs)
-{ // 开始处理
-    QEventLoop objLoop; ///< 仅测试使用
-    QTimer::singleShot(_nMs,&objLoop,&QEventLoop::quit); ///< 限制等待时间
-    objLoop.exec(); ///< 允许后台扫描结果进入主线程
-} // 结束当前作用域
+{
+    QEventLoop objLoop;
+    QTimer::singleShot(_nMs,&objLoop,&QEventLoop::quit);
+    objLoop.exec();
+}
 
-/**
- * @brief 验证代码标签与设置保存
- * @param [IN,OUT] _objWindow 测试窗口
- * @param [IN] _pPaper 已打开文档
- * @return 零表示通过
- * @note 验证代码标签与设置保存
- */
 inline bool awaitNote(Window &window) {
     QElapsedTimer timer;
     timer.start();
@@ -412,57 +390,59 @@ inline bool awaitNote(Window &window) {
     return !window.isOpening();
 }
 
+// 通过真实的标签点击和按键路径检查语言编辑，再检查设置草稿。
 inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
-{ // 开始处理
-    if (!_pPaper||!_pPaper->m_pSyntax) ///< 校验编辑器
-    { // 开始处理
-        return 61; ///< 编辑器未准备好
-    } // 结束当前作用域
-    DrainEvents(200); ///< 等待布局
-    const auto c_strBefore=_pPaper->toPlainText(); ///< 保留原文
-    for (int nKey:{Qt::Key_Escape,Qt::Key_Return}) ///< 取消和提交
-    { // 开始处理
-        QTextCursor objHeader(_pPaper->document()->findBlockByNumber(1)); ///< 围栏首行
-        _pPaper->setTextCursor(objHeader); ///< 滚动至标签
-        QPointF ptHit(22,_pPaper->cursorRect(objHeader).center().y()); ///< 点击标签
-        QMouseEvent objPress(QEvent::MouseButtonPress,ptHit,_pPaper->viewport()->mapToGlobal(ptHit),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier); ///< 构造单击
-        QApplication::sendEvent(_pPaper->viewport(),&objPress); ///< 交给编辑器
-        if (!_pPaper->m_pLanguage) ///< 就地编辑框
-        { // 开始处理
-            return 62; ///< 点击未生效
-        } // 结束当前作用域
-        _pPaper->m_pLanguage->setText("python"); ///< 更换语言
-        QKeyEvent objKey(QEvent::KeyPress,nKey,Qt::NoModifier); ///< 控制提交
-        QApplication::sendEvent(_pPaper->m_pLanguage,&objKey); ///< 发送按键
-        if (nKey==Qt::Key_Return) ///< 确认写入
-        { // 开始处理
-            if (!_pPaper->toPlainText().contains("~~~python")) ///< 检查围栏
-            { // 开始处理
-                return 63; ///< 提交失败
-            } // 结束当前作用域
-            _pPaper->undo(); ///< 单步撤销
-        } // 结束当前作用域
-        if (_pPaper->toPlainText()!=c_strBefore||_pPaper->m_pLanguage) ///< 还原完整内容
-        { // 开始处理
-            return 64; ///< 取消或撤销失败
-        } // 结束当前作用域
-    } // 结束当前作用域
-    const auto c_objSaved=Preferences::Load(); ///< 暂存设置
+{
+    if (!_pPaper||!_pPaper->m_pSyntax)
+    {
+        return 61;
+    }
+    DrainEvents(200);
+    const auto c_strBefore=_pPaper->toPlainText();
+    for (int nKey:{Qt::Key_Escape,Qt::Key_Return})
+    {
+        QTextCursor objHeader(_pPaper->document()->findBlockByNumber(1));
+        _pPaper->setTextCursor(objHeader);
+        QPointF ptHit(22,_pPaper->cursorRect(objHeader).center().y());
+        QMouseEvent objPress(QEvent::MouseButtonPress,ptHit,_pPaper->viewport()->mapToGlobal(ptHit),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(_pPaper->viewport(),&objPress);
+        if (!_pPaper->m_pLanguage)
+        {
+            return 62;
+        }
+        _pPaper->m_pLanguage->setText("python");
+        QKeyEvent objKey(QEvent::KeyPress,nKey,Qt::NoModifier);
+        QApplication::sendEvent(_pPaper->m_pLanguage,&objKey);
+        if (nKey==Qt::Key_Return)
+        {
+            if (!_pPaper->toPlainText().contains("~~~python"))
+            {
+                return 63;
+            }
+            _pPaper->undo();
+        }
+        if (_pPaper->toPlainText()!=c_strBefore||_pPaper->m_pLanguage)
+        {
+            return 64;
+        }
+    }
+    // 用真实设置窗口检查紧凑布局和不同页面间共享的偏好。
+    const auto c_objSaved=Preferences::Load();
     if (auto issue=checkCompactSettings(_objWindow,_pPaper->m_pSyntax->m_objTheme)) {
         return issue;
     }
-    OptionsDialog objDialog(c_objSaved,_pPaper->m_pSyntax->m_objTheme,&_objWindow); ///< 使用当前主题
-    objDialog.setAttribute(Qt::WA_DontShowOnScreen); ///< 隐藏测试
+    OptionsDialog objDialog(c_objSaved,_pPaper->m_pSyntax->m_objTheme,&_objWindow);
+    objDialog.setAttribute(Qt::WA_DontShowOnScreen);
     objDialog.show();
-    QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(objDialog.windowHandle()); ///< 初始化布局
-    auto *pMargin=objDialog.findChild<QSpinBox*>("margin"); ///< 边距
-    auto *pKey=objDialog.findChild<QKeySequenceEdit*>("shortcut0"); ///< 保存快捷键
-    auto *pSave=objDialog.findChild<QPushButton*>("primary"); ///< 确认按钮
-    auto *pList=objDialog.findChild<QListWidget*>(); ///< 导航
-    if (!pMargin||pKey||!pSave||!pList||pList->count()!=5||objDialog.findChild<QSpinBox*>("typeSize0")) ///< 页面数量
-    { // 开始处理
-        return 65; ///< 设置缺失
-    } // 结束当前作用域
+    QWindowSystemInterface::handleFocusWindowChanged<QWindowSystemInterface::SynchronousDelivery>(objDialog.windowHandle());
+    auto *pMargin=objDialog.findChild<QSpinBox*>("margin");
+    auto *pKey=objDialog.findChild<QKeySequenceEdit*>("shortcut0");
+    auto *pSave=objDialog.findChild<QPushButton*>("primary");
+    auto *pList=objDialog.findChild<QListWidget*>();
+    if (!pMargin||pKey||!pSave||!pList||pList->count()!=5||objDialog.findChild<QSpinBox*>("typeSize0"))
+    {
+        return 65;
+    }
     EditorFonts selectedFonts;
     for (int n=4;n>=0;--n)
     {
@@ -523,6 +503,7 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
         } else if (n==3) {
             DrainEvents(10);
             pKey=objDialog.findChild<QKeySequenceEdit*>("shortcut0");
+            // 搜索快捷键后检查录入、取消、冲突定位和恢复。
             auto search=objDialog.findChild<QLineEdit*>("shortcutSearch");
             auto tableKey=objDialog.findChild<QKeySequenceEdit*>("shortcut16");
             if (!pKey||!search||!tableKey||!objDialog.grab().save("review-shortcuts.png")) {
@@ -578,11 +559,12 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
         } else if (n==0) {
             objDialog.grab().save("review-settings.png");
         }
-        if (objDialog.grab().isNull()) ///< 触发绘制
-        { // 开始处理
-            return 66; ///< 绘制失败
-        } // 结束当前作用域
-    } // 结束当前作用域
+        if (objDialog.grab().isNull())
+        {
+            return 66;
+        }
+    }
+    // 独立修改标题、代码和行距，验证保存后的排版与字体选择。
     auto heading=objDialog.findChild<QSpinBox*>("typeSize0");
     auto code=objDialog.findChild<QSpinBox*>("typeSize6");
     auto line=objDialog.findChild<QSpinBox*>("typeSize8");
@@ -637,18 +619,18 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
     heading->setValue(31);
     code->setValue(16);
     line->setValue(145);
-    pMargin->setValue(123); ///< 修改草稿
-    pKey->setKeySequence(QKeySequence::fromString(c_objSaved.m_lstKeys[1])); ///< 制造冲突
-    pSave->click(); ///< 校验
-    if (!objDialog.isVisible()||Preferences::Load().m_nMargin!=c_objSaved.m_nMargin) ///< 不可部分写入
-    { // 开始处理
-        return 67; ///< 冲突未阻止
-    } // 结束当前作用域
+    pMargin->setValue(123);
+    pKey->setKeySequence(QKeySequence::fromString(c_objSaved.m_lstKeys[1]));
+    pSave->click();
+    if (!objDialog.isVisible()||Preferences::Load().m_nMargin!=c_objSaved.m_nMargin)
+    {
+        return 67;
+    }
     pKey->setKeySequence(QKeySequence::fromString(c_objSaved.m_lstKeys[0]));
     if (!objDialog.findChild<QLabel*>("settingsMessage")->text().isEmpty()) {
         return 290;
-    } ///< 清除冲突
-    pSave->click(); ///< 正常保存
+    }
+    pSave->click();
     if (Preferences::Load().faces!=selectedFonts) {
         return 263;
     }
@@ -658,21 +640,14 @@ inline int CheckDetails(Window &_objWindow,Paper *_pPaper)
     if (Preferences::Load().m_bFast==c_objSaved.m_bFast) {
         return 144;
     }
-    if (objDialog.result()!=QDialog::Accepted||Preferences::Load().m_nMargin!=123||Preferences::Load().sizes[0]!=31||Preferences::Load().sizes[6]!=16||Preferences::Load().sizes[8]!=145||!c_objSaved.Save()) ///< 验证并恢复
-    { // 开始处理
-        return 68; ///< 持久化失败
-    } // 结束当前作用域
-    return 0; ///< 全部通过
-} // 结束当前作用域
+    if (objDialog.result()!=QDialog::Accepted||Preferences::Load().m_nMargin!=123||Preferences::Load().sizes[0]!=31||Preferences::Load().sizes[6]!=16||Preferences::Load().sizes[8]!=145||!c_objSaved.Save())
+    {
+        return 68;
+    }
+    return 0;
+}
 
-/**
- * @brief 检查第二阶段的导航、偏好设置和编辑器
- * @param [IN,OUT] _objWindow 隔离测试窗口
- * @param [IN] _pPaper 正文编辑器
- * @param [IN] _strDir 测试目录
- * @return 零表示通过
- * @note 检查第二阶段的导航、偏好设置和编辑器
- */
+// 行距调整只能影响显示，重做、撤销和反向选区都要保留。
 inline int checkLineSpacing(Theme &theme) {
     Paper edit(theme,nullptr);
     edit.setAttribute(Qt::WA_DontShowOnScreen);
@@ -726,157 +701,298 @@ inline int checkLineSpacing(Theme &theme) {
     return 0;
 }
 
+// 同名同长度也可能是外部改动，分别覆盖分块两端、文件末字节、空文件和长度变化。
+inline int checkSnapshot() {
+    QTemporaryFile sample;
+    if (!sample.open()) {
+        return 406;
+    }
+    const auto path=sample.fileName();
+    sample.close();
+    if (!matchesNoteSnapshot(path,QByteArray())||matchesNoteSnapshot(path+".missing",QByteArray())) {
+        return 407;
+    }
+    const QByteArray bytes=QByteArray(noteChunkSize-1,'a')+QString("桥").toUtf8()+QByteArray(noteChunkSize,'b');
+    QFile disk(path);
+    if (!disk.open(QIODevice::WriteOnly)||disk.write(bytes)!=bytes.size()) {
+        return 408;
+    }
+    disk.close();
+    if (!matchesNoteSnapshot(path,bytes)||matchesNoteSnapshot(path,QByteArrayView(bytes).chopped(1))||
+        matchesNoteSnapshot(path,bytes+"z")) {
+        return 409;
+    }
+    for (qsizetype offset:{qsizetype(0),noteChunkSize-1,noteChunkSize,bytes.size()-1}) {
+        auto altered=bytes;
+        altered[offset]='?';
+        if (matchesNoteSnapshot(path,altered)) {
+            return 410;
+        }
+    }
+    return 0;
+}
+
+// 目录刷新使用真实临时文件。切回同一目录时检查选中项、筛选结果和视口是否保持稳定。
+inline int checkFileRefresh() {
+    QTemporaryDir folder;
+    if (!folder.isValid()) {
+        return 394;
+    }
+    auto add=[&](int number) {
+        QFile file(folder.filePath(QString("笔记%1.md").arg(number,3,10,QChar('0'))));
+        return file.open(QIODevice::WriteOnly);
+    };
+    for (int i=1;i<=80;++i) {
+        if (!add(i)) {
+            return 395;
+        }
+    }
+
+    int resets=0;
+    Sidebar side(new QWidget,nullptr);
+    side.setAttribute(Qt::WA_DontShowOnScreen);
+    side.resize(280,464);
+    side.Navigate(1);
+    side.show();
+    auto list=side.findChild<QListView*>("fileList");
+    auto filter=side.findChild<QLineEdit*>("fileSearch");
+    if (!list||!filter) {
+        return 396;
+    }
+    auto model=list->model();
+    QObject::connect(model,&QAbstractItemModel::modelReset,&side,[&] { ++resets; });
+    auto settle=[&] {
+        QElapsedTimer limit;
+        limit.start();
+        do {
+            DrainEvents(5);
+            if (side.findChildren<QFutureWatcherBase*>().isEmpty()) {
+                return true;
+            }
+        } while (limit.elapsed()<3000);
+        return false;
+    };
+
+    side.Browse(folder.path());
+    if (!settle()||model->rowCount()!=80) {
+        return 397;
+    }
+    filter->setText("笔记0");
+    auto selected=[&] { return list->currentIndex().data().toString(); };
+    auto firstVisible=[&] { return list->indexAt(QPoint(6,3)).data().toString(); };
+    list->setCurrentIndex(model->index(53,0));
+    list->scrollTo(list->currentIndex(),QAbstractItemView::PositionAtCenter);
+    DrainEvents(15);
+    const auto current=selected();
+    const auto first=firstVisible();
+    if (current.isEmpty()||first.isEmpty()||list->verticalScrollBar()->value()<=0) {
+        return 398;
+    }
+
+    // 不让事件循环提前交付结果，模拟快速来回切页时多个刷新请求重叠。
+    resets=0;
+    for (int i=0;i<12;++i) {
+        side.Browse(folder.path());
+    }
+    const int visible=model->rowCount();
+    const int jobs=side.findChildren<QFutureWatcherBase*>().size();
+    if (!settle()) {
+        return 399;
+    }
+    const bool stable=selected()==current&&firstVisible()==first;
+    QFile report("ui-folders.log");
+    if (!report.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
+        return 400;
+    }
+    QTextStream out(&report);
+    out<<"unchanged visible="<<visible<<" jobs="<<jobs<<" resets="<<resets<<" stable="<<stable<<Qt::endl;
+    if (visible!=80||jobs!=1||resets||!stable) {
+        return 404;
+    }
+
+    // 在原列表前方增加文件后，旧行号已变化，仍应回到相同文件。
+    if (!add(0)) {
+        return 401;
+    }
+    side.Browse(folder.path());
+    if (!settle()||model->rowCount()!=81) {
+        return 402;
+    }
+    const bool retained=selected()==current&&firstVisible()==first;
+    out<<"changed selected="<<selected()<<" first="<<firstVisible()<<" retained="<<retained<<Qt::endl;
+    if (!retained||resets!=1||filter->text()!="笔记0") {
+        return 405;
+    }
+
+    // 真正切换目录时必须立即清除旧条目，不能用旧文件名打开新路径。
+    side.Browse(folder.filePath("missing"));
+    if (model->rowCount()||!settle()||model->rowCount()) {
+        return 403;
+    }
+    return 0;
+}
+
+// 从主窗口验证侧栏切换、目录筛选、设置持久化和长文打开行为。
 inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strDir)
-{ // 开始处理
-    if (_pPaper==nullptr||_strDir.isEmpty()) ///< 合成数据必须就绪
-    { // 开始处理
-        return 31; ///< 禁止触碰用户目录
-    } // 结束当前作用域
+{
+    if (_pPaper==nullptr||_strDir.isEmpty())
+    {
+        return 31;
+    }
     if (const auto result=checkLineSpacing(_pPaper->m_pSyntax->m_objTheme)) {
         return result;
     }
-    const int c_nDetails=CheckDetails(_objWindow,_pPaper); ///< 验证细节
-    if (c_nDetails!=0) ///< 检查失败
-    { // 开始处理
-        return c_nDetails; ///< 返回定位码
-    } // 结束当前作用域
-    auto *pStack=_objWindow.findChild<QStackedWidget*>("sidePages"); ///< 导航面板
-    auto *pOutline=_objWindow.findChild<QTreeWidget*>(); ///< 标题树
-    if (pStack==nullptr||pOutline==nullptr||pStack->count()!=4) ///< 四页齐全
-    { // 开始处理
-        return 32; ///< 导航结构不完整
-    } // 结束当前作用域
-    const QStringList c_lstNames={"笔记大纲","本地文件","好友列表","好友消息"}; ///< 真实导航入口
-    QList<QToolButton*> lstNav; ///< 按名称查找
-    for (const auto &strName:c_lstNames) ///< 不依赖创建顺序
-    { // 开始处理
-        for (auto *pButton:_objWindow.findChildren<QToolButton*>()) ///< 逐个比对
-        { // 开始处理
-            if (pButton->accessibleName()==strName&&!pButton->icon().isNull()) ///< 点阵已解码
-            { // 开始处理
-                lstNav.append(pButton); ///< 保存匹配
-                break; ///< 下一个名称
-            } // 结束当前作用域
-        } // 结束当前作用域
-    } // 结束当前作用域
-    if (lstNav.size()!=4) ///< 检查资源
-    { // 开始处理
-        return 33; ///< 缺失图标
-    } // 结束当前作用域
-    DrainEvents(250); ///< 完成布局
-    const auto c_rcEditor=QRect(_pPaper->mapTo(&_objWindow,QPoint()),_pPaper->size()); ///< 记录初始位置
-    for (int nIndex:{1,2,3,0}) ///< 依次点击四页
-    { // 开始处理
-        lstNav[nIndex]->click(); ///< 真实点击
-        QApplication::processEvents(); ///< 排版
-        if (pStack->currentIndex()!=nIndex||pStack->width()!=221||QRect(_pPaper->mapTo(&_objWindow,QPoint()),_pPaper->size())!=c_rcEditor) ///< 不应移动正文
-        { // 开始处理
-            return 34+nIndex; ///< 对应编号失败
-        } // 结束当前作用域
-    } // 结束当前作用域
-    lstNav[0]->click(); ///< 收起大纲
-    DrainEvents(45); ///< 更新布局
-    if (!pStack->isHidden()||_pPaper->width()<=c_rcEditor.width()) ///< 扩展正文
-    { // 开始处理
-        return 38; ///< 折叠没有生效
-    } // 结束当前作用域
-    lstNav[0]->click(); ///< 恢复大纲
-    auto *pSide=dynamic_cast<Sidebar*>(pStack->parentWidget()); ///< 取得实际容器
-    auto *pList=_objWindow.findChild<QListView*>("fileList"); ///< 文件页
-    auto *pSearch=_objWindow.findChild<QLineEdit*>("fileSearch"); ///< 搜索框
-    if (pSide==nullptr||pList==nullptr||pSearch==nullptr) ///< 检查控件
-    { // 开始处理
-        return 39; ///< 未初始化
-    } // 结束当前作用域
-    for (const auto &strName:QStringList{"Alpha.TXT","新笔记.markdown","不显示.png"}) ///< 合成筛选样例
-    { // 开始处理
-        QFile objFile(QDir(_strDir).filePath(strName)); ///< 临时文件
-        if (!objFile.open(QIODevice::WriteOnly)||objFile.write("hello")!=5) ///< 检查写入
-        { // 开始处理
-            return 40; ///< 创建失败
-        } // 结束当前作用域
-    } // 结束当前作用域
-    lstNav[1]->click(); ///< 打开文件页
-    pSide->Browse(_strDir+"/missing"); ///< 制造过期请求
-    pSide->Browse(_strDir); ///< 只接受最后一次扫描
-    for (int n=0;n<40&&pList->model()->rowCount()!=3;++n) ///< 有限等待
-    { // 开始处理
-        DrainEvents(25); ///< 不阻塞事件队列
-    } // 结束当前作用域
-    if (pList->model()->rowCount()!=3) ///< 原有测试文件加两个合法文件
-    { // 开始处理
-        return 41; ///< 后缀或异步结果错误
-    } // 结束当前作用域
-    pSearch->setText("aLpHa"); ///< 混合大小写
-    if (pList->model()->rowCount()!=1) ///< 唯一匹配
-    { // 开始处理
-        return 42; ///< 筛选错误
-    } // 结束当前作用域
-    pSearch->returnPressed(); ///< 回车打开
-    if (!awaitNote(_objWindow)||_pPaper->toPlainText()!="hello") ///< 应进入指定文件
-    { // 开始处理
-        return 43; ///< 打开错误
-    } // 结束当前作用域
-    lstNav[0]->click(); ///< 恢复大纲
-    Preferences objPrefs=Preferences::Load(); ///< 只在隔离目录读写
+    if (const auto issue=checkSnapshot()) {
+        return issue;
+    }
+    if (const auto issue=checkFileRefresh()) {
+        return issue;
+    }
+    const int c_nDetails=CheckDetails(_objWindow,_pPaper);
+    if (c_nDetails!=0)
+    {
+        return c_nDetails;
+    }
+    auto *pStack=_objWindow.findChild<QStackedWidget*>("sidePages");
+    auto *pOutline=_objWindow.findChild<QTreeWidget*>();
+    if (pStack==nullptr||pOutline==nullptr||pStack->count()!=4)
+    {
+        return 32;
+    }
+    const QStringList c_lstNames={"笔记大纲","本地文件","好友列表","好友消息"};
+    QList<QToolButton*> lstNav;
+    for (const auto &strName:c_lstNames)
+    {
+        for (auto *pButton:_objWindow.findChildren<QToolButton*>())
+        {
+            if (pButton->accessibleName()==strName&&!pButton->icon().isNull())
+            {
+                lstNav.append(pButton);
+                break;
+            }
+        }
+    }
+    if (lstNav.size()!=4)
+    {
+        return 33;
+    }
+    DrainEvents(250);
+    const auto c_rcEditor=QRect(_pPaper->mapTo(&_objWindow,QPoint()),_pPaper->size());
+    for (int nIndex:{1,2,3,0})
+    {
+        lstNav[nIndex]->click();
+        QApplication::processEvents();
+        if (pStack->currentIndex()!=nIndex||pStack->width()!=221||QRect(_pPaper->mapTo(&_objWindow,QPoint()),_pPaper->size())!=c_rcEditor)
+        {
+            return 34+nIndex;
+        }
+    }
+    lstNav[0]->click();
+    DrainEvents(45);
+    if (!pStack->isHidden()||_pPaper->width()<=c_rcEditor.width())
+    {
+        return 38;
+    }
+    lstNav[0]->click();
+    auto *pSide=dynamic_cast<Sidebar*>(pStack->parentWidget());
+    auto *pList=_objWindow.findChild<QListView*>("fileList");
+    auto *pSearch=_objWindow.findChild<QLineEdit*>("fileSearch");
+    if (pSide==nullptr||pList==nullptr||pSearch==nullptr)
+    {
+        return 39;
+    }
+    // 目录中混放可识别和无关的文件，检查计数和筛选结果。
+    for (const auto &strName:QStringList{"Alpha.TXT","新笔记.markdown","不显示.png"})
+    {
+        QFile objFile(QDir(_strDir).filePath(strName));
+        if (!objFile.open(QIODevice::WriteOnly)||objFile.write("hello")!=5)
+        {
+            return 40;
+        }
+    }
+    lstNav[1]->click();
+    pSide->Browse(_strDir+"/missing");
+    pSide->Browse(_strDir);
+    for (int n=0;n<40&&pList->model()->rowCount()!=3;++n)
+    {
+        DrainEvents(25);
+    }
+    if (pList->model()->rowCount()!=3)
+    {
+        return 41;
+    }
+    pSearch->setText("aLpHa");
+    if (pList->model()->rowCount()!=1)
+    {
+        return 42;
+    }
+    pSearch->returnPressed();
+    if (!awaitNote(_objWindow)||_pPaper->toPlainText()!="hello")
+    {
+        return 43;
+    }
+    lstNav[0]->click();
+    Preferences objPrefs=Preferences::Load();
     objPrefs.sizes[7]=19;
     objPrefs.faces.body=EditorFonts::available("SimSun");
-    objPrefs.m_nMargin=500; ///< 上限
-    objPrefs.m_nTheme=3; ///< 丁香
-    objPrefs.m_bLiteral=true; ///< 原文显示
-    objPrefs.m_lstKeys[0]="Ctrl+D"; ///< 自定义保存
-    if (!objPrefs.Save()||Preferences::Load().m_lstKeys[0]!="Ctrl+D"||Preferences::Load().m_nMargin!=500) ///< 持久化
-    { // 开始处理
-        return 44; ///< 设置丢失
-    } // 结束当前作用域
-    objPrefs.m_lstKeys[1]="Ctrl+D"; ///< 故意重复
-    if (objPrefs.Save()||Preferences::Load().m_lstKeys[1]!="Ctrl+Shift+S") ///< 防止无效写入
-    { // 开始处理
-        return 45; ///< 重复快捷键未拦截
-    } // 结束当前作用域
-    objPrefs=Preferences::Load(); ///< 恢复上次有效配置
-    objPrefs.m_strAddress="http://example.org/pine"; ///< 无效协议
-    if (objPrefs.Save()) ///< 拒绝非加密连接
-    { // 开始处理
-        return 46; ///< 地址校验异常
-    } // 结束当前作用域
-    Window objRestored; ///< 验证重新启动时读取配置
-    objRestored.setAttribute(Qt::WA_DontShowOnScreen); ///< 隐藏验收窗口
-    objRestored.resize(650,480); ///< 窄窗测试
-    objRestored.show(); ///< 触发布局
-    QApplication::processEvents(); ///< 更新布局
-    auto *pRestored=dynamic_cast<Paper*>(objRestored.findChild<QTextEdit*>()); ///< 还原编辑器
-    if (nullptr==pRestored||!pRestored->m_pSyntax->m_bLiteral||pRestored->width()<220) ///< 验证边距收缩
-    { // 开始处理
-        return 47; ///< 窄窗口或原文模式错误
-    } // 结束当前作用域
+    objPrefs.m_nMargin=500;
+    objPrefs.m_nTheme=3;
+    objPrefs.m_bLiteral=true;
+    objPrefs.m_lstKeys[0]="Ctrl+D";
+    if (!objPrefs.Save()||Preferences::Load().m_lstKeys[0]!="Ctrl+D"||Preferences::Load().m_nMargin!=500)
+    {
+        return 44;
+    }
+    // 重复键位和无效地址都不能覆盖上一份可用配置。
+    objPrefs.m_lstKeys[1]="Ctrl+D";
+    if (objPrefs.Save()||Preferences::Load().m_lstKeys[1]!="Ctrl+Shift+S")
+    {
+        return 45;
+    }
+    objPrefs=Preferences::Load();
+    objPrefs.m_strAddress="http://example.org/pine";
+    if (objPrefs.Save())
+    {
+        return 46;
+    }
+    Window objRestored;
+    objRestored.setAttribute(Qt::WA_DontShowOnScreen);
+    objRestored.resize(650,480);
+    objRestored.show();
+    QApplication::processEvents();
+    auto *pRestored=dynamic_cast<Paper*>(objRestored.findChild<QTextEdit*>());
+    if (nullptr==pRestored||!pRestored->m_pSyntax->m_bLiteral||pRestored->width()<220)
+    {
+        return 47;
+    }
     if (pRestored->document()->defaultFont().pointSize()!=19||
         pRestored->document()->defaultFont().families().first()!=objPrefs.faces.families().first()) {
         return 325;
     }
-    bool bBound=false; ///< 保存键映射
-    for (auto *pAction:objRestored.findChildren<QAction*>()) ///< 窗口真实动作
-    { // 开始处理
-        if (pAction->text()=="保存"&&pAction->shortcut()==QKeySequence("Ctrl+D")) ///< 确认绑定
-        { // 开始处理
-            bBound=true; ///< 设置已生效
-        } // 结束当前作用域
-    } // 结束当前作用域
-    if (!bBound) ///< 缺失按键
-    { // 开始处理
-        return 48; ///< 绑定失败
-    } // 结束当前作用域
-    const auto c_strPath=QDir(_strDir).filePath("长文.md"); ///< 长文样例
-    QFile objLong(c_strPath); ///< 临时文件
-    if (!objLong.open(QIODevice::WriteOnly)) ///< 必须可写
-    { // 开始处理
-        return 49; ///< 无法创建
-    } // 结束当前作用域
-    const auto c_bufLong=QString("## 章节\n普通正文\n~~~md\n# 不进入大纲\n~~~\n").toUtf8().repeated(2000); ///< 一万行混合 Markdown
-    objLong.write(c_bufLong); ///< 写入样例
-    objLong.close(); ///< 释放句柄
-    QElapsedTimer objWatch; ///< 测量载入
-    objWatch.start(); ///< 开始计时
+    bool bBound=false;
+    for (auto *pAction:objRestored.findChildren<QAction*>())
+    {
+        if (pAction->text()=="保存"&&pAction->shortcut()==QKeySequence("Ctrl+D"))
+        {
+            bBound=true;
+        }
+    }
+    if (!bBound)
+    {
+        return 48;
+    }
+    const auto c_strPath=QDir(_strDir).filePath("长文.md");
+    // 同一篇长文分别检查打开、输入和大纲定位。
+    QFile objLong(c_strPath);
+    if (!objLong.open(QIODevice::WriteOnly))
+    {
+        return 49;
+    }
+    const auto c_bufLong=QString("## 章节\n普通正文\n~~~md\n# 不进入大纲\n~~~\n").toUtf8().repeated(2000);
+    objLong.write(c_bufLong);
+    objLong.close();
+    QElapsedTimer objWatch;
+    objWatch.start();
     _objWindow.Open(c_strPath);
     if (!awaitNote(_objWindow)) {
         return 172;
@@ -884,23 +1000,23 @@ inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strD
     const auto c_iOpen=objWatch.elapsed();
     if (_pPaper->document()->findBlockByNumber(9999).blockFormat().lineHeight()!=115||_pPaper->document()->isUndoAvailable()) {
         return 110;
-    } ///< 打开耗时
-    if (!_pPaper->m_pSyntax->m_bPlain||pOutline->topLevelItemCount()!=2000) ///< 排除围栏内标题
-    { // 开始处理
-        return 50; ///< 轻量模式或大纲异常
-    } // 结束当前作用域
-    auto *pFirst=pOutline->topLevelItem(0); ///< 标记重建前第一项
-    pFirst->setData(0,Qt::UserRole+5,"saved"); ///< 让测试可检测对象替换
-    QTextCursor objCursor(_pPaper->document()->findBlockByNumber(1)); ///< 非结构行
-    _pPaper->setTextCursor(objCursor); ///< 定位正文
-    objWatch.restart(); ///< 测量插入
-    _pPaper->insertPlainText("字"); ///< 真实编辑
-    const auto c_iEdit=objWatch.nsecsElapsed(); ///< 单次耗时
-    DrainEvents(350); ///< 等待大纲定时器
-    if (pOutline->topLevelItem(0)->data(0,Qt::UserRole+5).toString()!="saved") ///< 正文不重建树
-    { // 开始处理
-        return 51; ///< 无效重建
-    } // 结束当前作用域
+    }
+    if (!_pPaper->m_pSyntax->m_bPlain||pOutline->topLevelItemCount()!=2000)
+    {
+        return 50;
+    }
+    auto *pFirst=pOutline->topLevelItem(0);
+    pFirst->setData(0,Qt::UserRole+5,"saved");
+    QTextCursor objCursor(_pPaper->document()->findBlockByNumber(1));
+    _pPaper->setTextCursor(objCursor);
+    objWatch.restart();
+    _pPaper->insertPlainText("字");
+    const auto c_iEdit=objWatch.nsecsElapsed();
+    DrainEvents(350);
+    if (pOutline->topLevelItem(0)->data(0,Qt::UserRole+5).toString()!="saved")
+    {
+        return 51;
+    }
     QInputMethodEvent commit;
     commit.setCommitString("一次提交中文词组");
     QApplication::sendEvent(_pPaper,&commit);
@@ -908,14 +1024,15 @@ inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strD
     if (pOutline->topLevelItem(0)->data(0,Qt::UserRole+5).toString()!="saved") {
         return 107;
     }
+    // 键盘输入和输入法提交有时会合并到同一次撤销里。
     _pPaper->undo();
     if (_pPaper->toPlainText().toUtf8()!=c_bufLong) {
         _pPaper->undo();
     }
-    if (_pPaper->toPlainText().toUtf8()!=c_bufLong) ///< 比对全文
-    { // 开始处理
-        return 52; ///< 撤销内容错误
-    } // 结束当前作用域
+    if (_pPaper->toPlainText().toUtf8()!=c_bufLong)
+    {
+        return 52;
+    }
     auto lineCursor=QTextCursor(_pPaper->document()->findBlockByNumber(1));
     lineCursor.movePosition(QTextCursor::EndOfBlock);
     lineCursor.insertText("\n新行");
@@ -941,70 +1058,66 @@ inline int CheckWorkspace(Window &_objWindow,Paper *_pPaper,const QString &_strD
     if (_pPaper->toPlainText().toUtf8()!=c_bufLong) {
         return 156;
     }
-    QFile objStats("stage2-test.log"); ///< 仅测试目录输出结果
-    if (objStats.open(QIODevice::WriteOnly)) ///< 可记录数据
-    { // 开始处理
-        objStats.write(QString("10000 lines, 2000 headings, open %1 ms, single insertion %2 us\n").arg(c_iOpen).arg(c_iEdit/1000).toUtf8()); ///< 本机参考值
-    } // 结束当前作用域
-    return 0; ///< 全部检查通过
-} // 结束当前作用域
+    QFile objStats("stage2-test.log");
+    if (objStats.open(QIODevice::WriteOnly))
+    {
+        objStats.write(QString("10000 lines, 2000 headings, open %1 ms, single insertion %2 us\n").arg(c_iOpen).arg(c_iEdit/1000).toUtf8());
+    }
+    return 0;
+}
 
 
-/**
- * @brief 用临时数据验证编辑器与静态插件
- * @param [IN,OUT] _objWindow 测试窗口
- * @return 零表示通过
- * @note 用临时数据验证编辑器与静态插件
- */
+// 用临时配置启动隐藏窗口，依次检查静态插件、实际编辑入口和文件读写。
 inline int CheckEditor(Window &_objWindow)
-{ // 开始处理
-    const int c_nUsers=CheckLocalUsers(); ///< 本机社交业务
-    if (c_nUsers!=0) ///< 失败
-    { // 开始处理
-        return c_nUsers; ///< 定位
-    } // 结束当前作用域
-    const int c_nFormat=CheckFormats(); ///< 先验收开关
-    if (c_nFormat!=0) ///< 格式异常
-    { // 开始处理
-        return c_nFormat; ///< 定位失败
-    } // 结束当前作用域
-    _objWindow.setAttribute(Qt::WA_DontShowOnScreen,true); ///< 测试不打扰用户
-    _objWindow.show(); ///< 完成布局
-    QApplication::processEvents(); ///< 初始化视口
-    auto *pPaper=dynamic_cast<Paper*>(_objWindow.findChild<QTextEdit*>()); ///< 确认原生正文
-    if (nullptr==pPaper||!pPaper->toPlainText().contains("int main()")) ///< 内嵌示例
-    { // 开始处理
-        return 11; ///< 原始内容缺失
-    } // 结束当前作用域
-    if (!QSqlDatabase::isDriverAvailable("QSQLITE")||!QImageReader::supportedImageFormats().contains("jpeg")||_objWindow.windowIcon().isNull()) ///< 检查插件
-    { // 开始处理
-        return 12; ///< 静态插件缺失
-    } // 结束当前作用域
-    auto *pThemes=_objWindow.findChild<QComboBox*>(); ///< 主题入口
-    if (nullptr==pThemes||pThemes->count()!=7) ///< 保留全部主题
-    { // 开始处理
-        return 13; ///< 主题数量错误
-    } // 结束当前作用域
-    const QString c_strDemo=pPaper->toPlainText(); ///< 验证主题不改正文
-    for (int n=0;n<7;++n) ///< 检查不同调色板
-    { // 开始处理
-        pThemes->setCurrentIndex(n); ///< 切换
-        QApplication::processEvents(); ///< 同步重排
+{
+    const int c_nUsers=CheckLocalUsers();
+    if (c_nUsers!=0)
+    {
+        return c_nUsers;
+    }
+    const int c_nFormat=CheckFormats();
+    if (c_nFormat!=0)
+    {
+        return c_nFormat;
+    }
+    _objWindow.setAttribute(Qt::WA_DontShowOnScreen,true);
+    _objWindow.show();
+    QApplication::processEvents();
+    auto *pPaper=dynamic_cast<Paper*>(_objWindow.findChild<QTextEdit*>());
+    if (nullptr==pPaper||!pPaper->toPlainText().contains("int main()"))
+    {
+        return 11;
+    }
+    if (!QSqlDatabase::isDriverAvailable("QSQLITE")||!QImageReader::supportedImageFormats().contains("jpeg")||_objWindow.windowIcon().isNull())
+    {
+        return 12;
+    }
+    auto *pThemes=_objWindow.findChild<QComboBox*>();
+    if (nullptr==pThemes||pThemes->count()!=7)
+    {
+        return 13;
+    }
+    const QString c_strDemo=pPaper->toPlainText();
+    for (int n=0;n<7;++n)
+    {
+        pThemes->setCurrentIndex(n);
+        QApplication::processEvents();
         if (n==4&&!_objWindow.grab().save("review-night.png")) {
             return 179;
         }
-        if (n==2&&!_objWindow.grab().save("review-stage5.png")) ///< 暂存合成笔记预览
-        { // 开始处理
-            return 71; ///< 预览生成失败
-        } // 结束当前作用域
-        if (_objWindow.grab().isNull()||pPaper->toPlainText()!=c_strDemo) ///< 窗口渲染
-        { // 开始处理
-            return 14; ///< 内容异常
-        } // 结束当前作用域
-    } // 结束当前作用域
+        if (n==2&&!_objWindow.grab().save("review-stage5.png"))
+        {
+            return 71;
+        }
+        if (_objWindow.grab().isNull()||pPaper->toPlainText()!=c_strDemo)
+        {
+            return 14;
+        }
+    }
     pThemes->setCurrentIndex(2);
     QApplication::processEvents();
     bool captured=false;
+    // 在隔离窗口采集账号和聊天示例，不读取真实用户的会话。
     for (auto child:_objWindow.findChildren<QObject*>()) {
         if (auto social=dynamic_cast<SocialPanel*>(child)) {
             captured=social->captureExamples();
@@ -1084,11 +1197,12 @@ inline int CheckEditor(Window &_objWindow)
         return 105;
     }
     QTemporaryDir objDir;
-    if (!objDir.isValid()) ///< 无写入权限
-    { // 开始处理
-        return 15; ///< 退出
-    } // 结束当前作用域
+    if (!objDir.isValid())
     {
+        return 15;
+    }
+    {
+        // 让一个中文字符跨过读取分块边界，同时检查截断的 UTF-8 和二进制数据。
         QTemporaryFile split(objDir.filePath("split-XXXXXX"));
         const QByteArray content=QByteArray(256*1024-1,'a')+QString("中文跨块测试").toUtf8();
         if (!split.open()||split.write(content)!=content.size()) {
@@ -1102,14 +1216,15 @@ inline int CheckEditor(Window &_objWindow)
             return 178;
         }
     }
-    const QString c_strPath=objDir.filePath("测试.md"); ///< 中文路径
-    QFile objFile(c_strPath); ///< 仅临时文件
-    const QByteArray c_bufInput=QByteArray::fromHex("efbbbf")+QString("正文\u00a0空格\r\n~~~cpp\r\nint value;\r\n~~~\r\n- [ ] 任务\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n表后正文").toUtf8(); ///< BOM 和换行
-    if (!objFile.open(QIODevice::WriteOnly)||objFile.write(c_bufInput)!=c_bufInput.size()) ///< 生成样本
-    { // 开始处理
-        return 16; ///< 文件写入错误
-    } // 结束当前作用域
-    objFile.close(); ///< 允许重新打开
+    // 保存后对比原始字节，覆盖 BOM、不换行空格、回车换行和混合排版。
+    const QString c_strPath=objDir.filePath("测试.md");
+    QFile objFile(c_strPath);
+    const QByteArray c_bufInput=QByteArray::fromHex("efbbbf")+QString("正文\u00a0空格\r\n~~~cpp\r\nint value;\r\n~~~\r\n- [ ] 任务\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n表后正文").toUtf8();
+    if (!objFile.open(QIODevice::WriteOnly)||objFile.write(c_bufInput)!=c_bufInput.size())
+    {
+        return 16;
+    }
+    objFile.close();
     _objWindow.Open(c_strPath);
     _objWindow.cancelOpen();
     DrainEvents(30);
@@ -1150,55 +1265,56 @@ inline int CheckEditor(Window &_objWindow)
     if (!awaitNote(_objWindow)) {
         return 176;
     }
-    int nTyped=0; ///< 记录有效输入
-    pPaper->m_fnTyped=[&nTyped](int _nCount) ///< 测试回调
-    { // 开始处理
-        nTyped+=_nCount; ///< 累加
-    }; // 结束当前作用域
-    const QStringList c_lstCases={"正文","value","表后正文"}; ///< 上次输入回归场景
-    for (const auto &strNeedle:c_lstCases) ///< 分别在正文、代码和表格后输入
-    { // 开始处理
-        auto objCursor=pPaper->document()->find(strNeedle); ///< 查找测试位置
-        if (objCursor.isNull()) ///< 检查对应原文
-        { // 开始处理
-            return 17; ///< 未定位
-        } // 结束当前作用域
-        objCursor.setPosition(objCursor.selectionStart()); ///< 清除选中
-        pPaper->setTextCursor(objCursor); ///< 移动插入点
-        QString strBefore=pPaper->toPlainText(); ///< 组字前正文
-        QInputMethodEvent objPreedit("nihao",{}); ///< 模拟未提交拼音
-        QApplication::sendEvent(pPaper,&objPreedit); ///< 传递组合
-        pPaper->viewport()->repaint(); ///< 组字期间触发绘制
-        if (!pPaper->m_bComposing||pPaper->toPlainText()!=strBefore) ///< 拼音不落盘
-        { // 开始处理
-            return 18; ///< 组合阶段错误
-        } // 结束当前作用域
-        QInputMethodEvent objCommit; ///< 最终候选
-        objCommit.setCommitString("你好"); ///< 中文提交
-        QApplication::sendEvent(pPaper,&objCommit); ///< 交给原生编辑器
-        if (pPaper->m_bComposing||!pPaper->toPlainText().contains("你好"+strNeedle)) ///< 检查插入
-        { // 开始处理
-            return 19; ///< 输入丢失
-        } // 结束当前作用域
-    } // 结束当前作用域
-    if (nTyped!=6) ///< 防止拼音重复计数
-    { // 开始处理
-        return 20; ///< 计数错误
-    } // 结束当前作用域
-    pPaper->m_fnTyped={}; ///< 移除局部引用
-    for (auto *pAction:_objWindow.findChildren<QAction*>()) ///< 使用真实保存动作
-    { // 开始处理
-        if (pAction->text()=="保存") ///< 找到工具栏按钮
-        { // 开始处理
-            pAction->trigger(); ///< 写入临时文档
-            break; ///< 避免重复
-        } // 结束当前作用域
-    } // 结束当前作用域
-    const auto c_bufSaved=ReadBytes(c_strPath); ///< 验证文件内容
-    if (!c_bufSaved.startsWith(QByteArray::fromHex("efbbbf"))||!c_bufSaved.contains("\r\n")||!c_bufSaved.contains(QString("\u00a0空格").toUtf8())||c_bufSaved.count(QString("你好").toUtf8())!=3) ///< 保留签名及换行
-    { // 开始处理
-        return 21; ///< 保存不一致
-    } // 结束当前作用域
-    return CheckWorkspace(_objWindow,pPaper,objDir.path()); ///< 验证侧栏设置和长文
-} // 结束当前作用域
+    int nTyped=0;
+    pPaper->m_fnTyped=[&nTyped](int _nCount)
+    {
+        nTyped+=_nCount;
+    };
+    // 在正文、代码和表格后方分别模拟中文组词，核对提交前后的原文和经验。
+    const QStringList c_lstCases={"正文","value","表后正文"};
+    for (const auto &strNeedle:c_lstCases)
+    {
+        auto objCursor=pPaper->document()->find(strNeedle);
+        if (objCursor.isNull())
+        {
+            return 17;
+        }
+        objCursor.setPosition(objCursor.selectionStart());
+        pPaper->setTextCursor(objCursor);
+        QString strBefore=pPaper->toPlainText();
+        QInputMethodEvent objPreedit("nihao",{});
+        QApplication::sendEvent(pPaper,&objPreedit);
+        pPaper->viewport()->repaint();
+        if (!pPaper->m_bComposing||pPaper->toPlainText()!=strBefore)
+        {
+            return 18;
+        }
+        QInputMethodEvent objCommit;
+        objCommit.setCommitString("你好");
+        QApplication::sendEvent(pPaper,&objCommit);
+        if (pPaper->m_bComposing||!pPaper->toPlainText().contains("你好"+strNeedle))
+        {
+            return 19;
+        }
+    }
+    if (nTyped!=6)
+    {
+        return 20;
+    }
+    pPaper->m_fnTyped={};
+    for (auto *pAction:_objWindow.findChildren<QAction*>())
+    {
+        if (pAction->text()=="保存")
+        {
+            pAction->trigger();
+            break;
+        }
+    }
+    const auto c_bufSaved=ReadBytes(c_strPath);
+    if (!c_bufSaved.startsWith(QByteArray::fromHex("efbbbf"))||!c_bufSaved.contains("\r\n")||!c_bufSaved.contains(QString("\u00a0空格").toUtf8())||c_bufSaved.count(QString("你好").toUtf8())!=3)
+    {
+        return 21;
+    }
+    return CheckWorkspace(_objWindow,pPaper,objDir.path());
+}
 #endif // _PINENOTE_EDITOR_H_

@@ -1,10 +1,5 @@
-/**
- * Copyright (c) 2026 zaxen
- * @file TableEditing.h
- * @brief Markdown 表格插入、选格与按键导航
- * @author zaxen
- * @note 共享渲染使用的表格行信息，跳过对齐分隔行
- */
+// Copyright (c) 2026 zaxen
+// Markdown 表格插入、选格与按键导航。
 #pragma once
 #include "Markdown.h"
 
@@ -66,6 +61,7 @@ inline bool inTable(const QTextBlock &block,const Shape &info) {
     return false;
 }
 
+// 选中单元格的正文，保留左右两侧的分隔符和对齐空格。
 inline bool selectCell(QTextEdit &edit,const QTextBlock &block,int column) {
     const auto text=block.text();
     int left=text.indexOf('|');
@@ -164,6 +160,7 @@ inline QString insert(QTextEdit &edit,int columns=3,int rows=3) {
         if (cursor.selectionEnd()-cursor.selectionStart()>256*1024) {
             return "选区过大，请分段转换表格";
         }
+        // 把选区内的制表符作为列分隔符，保留空单元格。
         const auto source=cursor.selectedText();
         if (source.contains('|')) {
             return "选区含表格分隔符 |，请选用制表符分列的纯文本";

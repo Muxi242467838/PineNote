@@ -79,6 +79,17 @@ inline void measureUi(Window &window,Paper &source) {
         edit.Mode(true,false);
         edit.document()->size();
     },3);
+
+    // 模拟在没有手动换行的长段落开头拖选，固定相同的视口和取样范围。
+    edit.loadNote(QString("松林与石桥在雨后显得格外安静。").repeated(3200)+QString("\n次段").repeated(1250),true,false);
+    auto layout=edit.document()->documentLayout();
+    const auto paragraphOrigin=layout->blockBoundingRect(edit.document()->begin()).topLeft();
+    file.write("wrapped_lines "+QByteArray::number(edit.document()->begin().layout()->lineCount())+"\n");
+    measure("source_wrapped_hit_600",[&] {
+        for (int i=0;i<600;++i) {
+            layout->hitTest(paragraphOrigin+QPointF(8+i%360,6+i%300),Qt::FuzzyHit);
+        }
+    },3);
     edit.m_pSyntax->sizes=prefs.sizes;
     measure("mixed_load_1000",[&] {
         edit.loadNote(text,false,false);
@@ -93,6 +104,13 @@ inline void measureUi(Window &window,Paper &source) {
         for (int i=0;i<40;++i) {
             scroll->setValue(i*80);
             edit.viewport()->grab();
+        }
+    },3);
+    // 中文上屏可能连带刷新相邻代码。固定同一区域，单独测量重复绘制的开销。
+    edit.verticalScrollBar()->setValue(0);
+    measure("code_damage_120",[&] {
+        for (int i=0;i<120;++i) {
+            edit.viewport()->grab(QRect(0,95,edit.viewport()->width(),204));
         }
     },3);
     edit.loadNote(QString("这是一段用于光标往返性能检查的纯文本。\n").repeated(700),false,false);
