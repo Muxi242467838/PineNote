@@ -1,6 +1,6 @@
 # PineNote 预览版 · 2026-12-28
 
-[下载与校验](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28) · [构建与重新链接](PineNote/BUILD.md)
+[下载与校验](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.28) · [构建与重新链接](PineNote/BUILD.md)
 
 - 正文、标题和代码字体独立选择，支持中英文搜索、实时样文和各级标题字号调整。长图、PDF 和 DOCX 应用字体设置。
 - 调整主题、排版、局域网和快捷键设置。窄屏切换单栏，31 项命令支持搜索和改键，冲突即时提示。
@@ -10,33 +10,9 @@
 
 # PineNote 预览版 · 2026-12-27
 
-[下载与校验](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.27) · [功能短片](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [源码和构建方法](PineNote/BUILD.md)
+[下载与校验](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.27) · [功能短片](https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.27/PineNote-Intro.mp4) · [源码和构建方法](PineNote/BUILD.md)
 
-- 新增 C++17 / Qt 6.9.1 静态客户端，Windows x64 单文件运行。普通 Markdown 文件离线读写，保留稳定版下载入口。
+- 新增 C++17 / Qt 6.9.1 静态客户端，Windows x64 单文件运行。普通 Markdown 文件离线读写。
 - 无边框主窗口、贴边滚动条、像素工具栏与格式选中状态。七套配色可预览，六级标题、正文、代码字号和行距可调整。
 - 支持增量大纲、异步读取、代码块语言与分色、图片和表格。长图支持保存和仅复制，另可导出 A4 PDF 和可编辑 DOCX。
 - 支持本机账号、同网发现、好友申请与聊天、等级和 14 项成就。旧版共享服务、好友与聊天历史暂未接入 Qt 版。
-- WinForms 源码同时改进中文组字期间的重绘，分离状态栏与经验条刷新，并补充回归测试。已有 v1.1.1 下载文件保持原样。
-
-
-# PineNote v1.1.1
-
-- 普通正文与大文件源码支持局部排版，加快表格、图片和代码混排的打开速度。
-- 撤销和重做只记录改动片段，减少长文内存占用。修复已完成任务的删除线。
-
-# PineNote v1.1.0
-
-- 支持导出 PNG、JPEG、图像型 PDF 和可编辑的 DOCX，可在设置中开启仅复制长图到剪贴板。
-- 编辑器支持折叠大纲、代码块语言编辑、分色高亮和异步打开。修复导出时语言标签偏移。
-- 四个侧栏统一宽度。弹窗、任务框、等级条和好友徽章随主题着色。
-- 增加账号等级、12 项写作成就和 2 项社交成就。好友之间可见等级，升级或解锁成就时显示像素星雨。
-- 使用账号功能时，请同步更新本机或共享主机的账号脚本。首次启动新版服务时会从现有好友和聊天记录补记社交成就。
-
-# PineNote v1.0.0
-
-首个公开版本，适用于 Windows x64。
-
-- 本地 UTF-8 Markdown 编辑、文档大纲、复选框、表格和本地图片。
-- 七套主题、像素图标、可调左右边距、快捷键与轻量源码模式。
-- 可选账号、双向好友和局域网聊天。
-- 客户端、便携包、服务端脚本和源码分别下载。

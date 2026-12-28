@@ -9,4 +9,4 @@ PineNote is an independent Windows Markdown editor. It is not affiliated with or
 - [Milkdown](https://github.com/Milkdown/milkdown) — 编辑器架构调研。
 - [Vditor](https://github.com/Vanessa219/vditor) — 早期网页原型使用过。此原生版本未打包网页原型、Vditor 代码或其资源。
 
-Windows、.NET Framework、Node.js、PowerShell 是外部运行或构建环境，未随本项目分发。图标和界面截图来自本项目。MIT 许可证仅适用于本项目有权授权的内容，不授予第三方商标权。
+第三方组件的许可证和重新链接说明见 [构建文档](PineNote/BUILD.md)。Windows、PowerShell 是外部运行或构建环境，未随本项目分发。图标和界面截图来自本项目。MIT 许可证仅适用于本项目有权授权的内容，不授予第三方商标权。
