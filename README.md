@@ -2,7 +2,7 @@
 
 **在同一页写 Markdown、看排版。** 在 Windows 上打开一个 EXE 就能离线写作。按 `Ctrl + S` 保存普通 UTF-8 文件，写完可复制成长图、打印成 PDF，或导出 DOCX 继续编辑。
 
-[下载 Qt 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28) · [稳定版 v1.1.1](#下载-v111) · [English](README_EN.md)
+[下载 Qt 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28.2/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28.2) · [稳定版 v1.1.1](#下载-v111) · [English](README_EN.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -51,6 +51,8 @@
 </details>
 
 ### 同网好友与写作成就
+
+点击工具栏的纸飞机，把当前笔记作为只读快照发给好友。勾选「附带图片」后可以核对缩略图，聊天卡片会显示邀请是否送达。好友打开快照时双方需要在线。修改或清空个性签名后，已添加的局域网好友也能看到变化。
 
 双方使用同一版 Qt 客户端，登录后开启自动发现。同一局域网允许组播时，无需手填 IP。通过昵称找到对方，核对身份短码，再发送好友申请。确认后可以聊天、查看好友等级、翻阅历史记录。对方离线时，待发消息会在双方再次同时在线后重试。
 

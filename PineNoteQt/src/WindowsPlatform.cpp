@@ -3,11 +3,88 @@
 #include <QtCore/QFile>
 #include <QtCore/QSaveFile>
 #include <qt_windows.h>
+#include <QtCore/qscopeguard.h>
+#include <objbase.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <dpapi.h>
 #include <sodium.h>
 #include <utility>
 
 namespace DesktopPlatform {
+// 窗口区域与描边都使用同一组物理像素。成功后窗口区域归系统所有。
+QRegion clipWindow(quintptr handle,int radius,int thickness) {
+    auto hwnd=reinterpret_cast<HWND>(handle);
+    RECT bounds{};
+    if (!hwnd||!GetWindowRect(hwnd,&bounds)||IsIconic(hwnd)) {
+        return {};
+    }
+    if (radius<=0||IsZoomed(hwnd)) {
+        SetWindowRgn(hwnd,nullptr,TRUE);
+        return {};
+    }
+    const int width=bounds.right-bounds.left;
+    const int height=bounds.bottom-bounds.top;
+    radius=qMin(radius,qMin(width,height)/2);
+    if (radius<=thickness) {
+        return {};
+    }
+    auto rounded=[&](int inset) {
+        const int diameter=2*(radius-inset);
+        return CreateRoundRectRgn(inset,inset,width+1-inset,height+1-inset,diameter,diameter);
+    };
+    HRGN outer=rounded(0);
+    if (!outer) {
+        return {};
+    }
+    QRegion border;
+    if (thickness>0) {
+        if (HRGN inner=rounded(thickness)) {
+            border=QRegion::fromHRGN(outer)-QRegion::fromHRGN(inner);
+            DeleteObject(inner);
+        }
+    }
+    if (!SetWindowRgn(hwnd,outer,TRUE)) {
+        DeleteObject(outer);
+        return {};
+    }
+    return border;
+}
+
+// Qt 没有对应插件时使用 Windows 已安装的图像解码器，只取第一帧。
+QImage decodePicture(const QString &path,qint64 budget) {
+    const auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if (FAILED(init)&&init!=RPC_E_CHANGED_MODE) {
+        return {};
+    }
+    const auto cleanup=qScopeGuard([init] {
+        if (SUCCEEDED(init)) {
+            CoUninitialize();
+        }
+    });
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> converter;
+    UINT width=0;
+    UINT height=0;
+    const auto native=QDir::toNativeSeparators(path).toStdWString();
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())))||
+        FAILED(factory->CreateDecoderFromFilename(native.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder))||
+        FAILED(decoder->GetFrame(0,&frame))||FAILED(frame->GetSize(&width,&height))||
+        !width||!height||quint64(width)*height>quint64(budget)||
+        FAILED(factory->CreateFormatConverter(&converter))||
+        FAILED(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))) {
+        return {};
+    }
+    QImage image(int(width),int(height),QImage::Format_RGBA8888);
+    if (image.isNull()||FAILED(converter->CopyPixels(nullptr,UINT(image.bytesPerLine()),UINT(image.sizeInBytes()),image.bits()))) {
+        return {};
+    }
+    return image;
+}
+
 const Defaults &defaults() {
     static const Defaults windows{"Microsoft YaHei UI","Consolas","Segoe UI","Windows",{
         {"Microsoft YaHei UI","微软雅黑 UI"},{"Microsoft YaHei","微软雅黑"},

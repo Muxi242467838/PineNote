@@ -3,6 +3,39 @@
 
 class PineDialog final : public QDialog {
 public:
+    bool dismissedOutside=false;
+
+    // 会话的查询和定时器由调用栈持有，窗口关闭后再释放，主界面仍能接收点击。
+    void showUntilClosed() {
+        QEventLoop loop;
+        connect(this,&QDialog::finished,&loop,&QEventLoop::quit);
+        qApp->installEventFilter(this);
+        show();
+        if (isVisible()) {
+            loop.exec();
+        }
+        qApp->removeEventFilter(this);
+    }
+
+    // 嵌套资料窗先完成布局，按所属窗口定位，再置于聊天或账号窗口上方。
+    void showProfile() {
+        auto owner=parentWidget()->window();
+        ensurePolished();
+        layout()->activate();
+        adjustSize();
+        const auto area=owner->screen()->availableGeometry();
+        auto pos=owner->frameGeometry().center()-rect().center();
+        move(qBound(area.left(),pos.x(),qMax(area.left(),area.right()-width()+1)),
+             qBound(area.top(),pos.y(),qMax(area.top(),area.bottom()-height()+1)));
+        QTimer::singleShot(0,this,[this] {
+            if (isVisible()&&!testAttribute(Qt::WA_DontShowOnScreen)) {
+                raise();
+                activateWindow();
+            }
+        });
+        showUntilClosed();
+    }
+
     QVBoxLayout *body;
     QWidget *bar;
     PineDialog(QWidget *parent,const Theme &colors,const QString &title):QDialog(parent) {
@@ -10,7 +43,7 @@ public:
 #ifdef PINE_CHECK
         setAttribute(Qt::WA_DontShowOnScreen);
 #endif
-        setAttribute(Qt::WA_TranslucentBackground);
+        new WindowOutline(this,14);
         setWindowTitle("PineNote · "+title);
         auto outer=new QVBoxLayout(this);
         outer->setContentsMargins(0,0,0,0);
@@ -22,7 +55,7 @@ public:
         column->setSpacing(0);
         bar=new QWidget(shell);
         bar->setObjectName("socialBar");
-        bar->installEventFilter(this);
+
         auto row=new QHBoxLayout(bar);
         row->setContentsMargins(19,9,10,9);
         row->setSpacing(10);
@@ -47,11 +80,21 @@ public:
     }
     // 无边框对话框只从标题栏发起系统拖动，保留内容区域的选择和点击。
     bool eventFilter(QObject *target,QEvent *event) override {
+        if (isVisible()&&(event->type()==QEvent::MouseButtonPress||event->type()==QEvent::NonClientAreaMouseButtonPress)) {
+            auto clicked=qobject_cast<QWidget*>(target);
+            for (auto owner=parentWidget();clicked&&owner;owner=owner->window()->parentWidget()) {
+                if (clicked->window()==owner->window()) {
+                    dismissedOutside=true;
+                    reject();
+                    return false;
+                }
+            }
+        }
         if (target==bar && event->type()==QEvent::MouseButtonPress &&
             static_cast<QMouseEvent*>(event)->button()==Qt::LeftButton && windowHandle()) {
             return windowHandle()->startSystemMove();
         }
-        return QDialog::eventFilter(target,event);
+        return false;
     }
 };
 
@@ -69,6 +112,11 @@ inline void paintAvatar(QPainter *p,const QRect &avatar,const QString &name,cons
             }
         }
     }
+}
+
+inline QPixmap noteIcon(const Theme &theme,int unit=2) {
+    return Sprite("########.../#......##../#......#.#./#......####/#.........#/#.+++++++.#/#.........#/#.+++++++.#/#.........#/#.++++....#/#.........#/###########",
+        theme.m_clrAccent,theme.m_clrMuted,unit);
 }
 
 class ContactDelegate final : public QStyledItemDelegate {
@@ -103,6 +151,11 @@ public:
             small.setPointSizeF(9);
             p->setFont(small);
             p->setPen(colors.m_clrAccent);
+            if (index.data(Qt::UserRole+5).toBool()) {
+                p->drawPixmap(x,area.top()+29,noteIcon(colors,1));
+                x+=16;
+                width=qMax(1,width-16);
+            }
             p->drawText(QRect(x,area.top()+25,width,21),Qt::AlignVCenter,p->fontMetrics().elidedText(index.data(Qt::UserRole+4).toString(),Qt::ElideRight,width));
         } else {
             Writing::pixels(*p,"Lv."+index.data(Qt::UserRole+2).toString(),x,area.top()+31,2,colors.m_clrAccent);
@@ -170,6 +223,60 @@ public:
     }
 };
 
+// 文件卡片和普通消息共用头像、时间。按钮由 Qt 处理焦点、悬停和点击。
+class NoteCard final : public QWidget {
+    bool mine;
+    QString name;
+    QString sizeLabel;
+    const Theme &theme;
+    QRect bubble() const {
+        const int w=qBound(0,width()-70,314);
+        return QRect(mine?width()-56-w:56,29,w,height()-35);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const auto rect=bubble();
+        view->move(rect.right()-view->width()-11,rect.center().y()-view->height()/2);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto rect=bubble();
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme.m_clrPaper);
+        p.drawRoundedRect(rect,10,10);
+        const auto center=rect.center().y();
+        p.setBrush(theme.m_clrShade);
+        p.drawRoundedRect(QRect(rect.left()+11,center-19,38,38),7,7);
+        p.drawPixmap(rect.left()+19,center-12,noteIcon(theme));
+        const int x=rect.left()+60;
+        const int room=qMax(1,view->x()-x-8);
+        auto face=font();
+        face.setBold(true);
+        p.setFont(smoothFont(face));
+        p.setPen(theme.m_clrInk);
+        p.drawText(QRect(x,center-21,room,22),Qt::AlignVCenter,p.fontMetrics().elidedText(name,Qt::ElideMiddle,room));
+        face.setBold(false);
+        face.setPointSizeF(9);
+        p.setFont(face);
+        p.setPen(theme.m_clrAccent);
+        p.drawText(QRect(x,center+2,room,19),Qt::AlignVCenter,sizeLabel);
+    }
+public:
+    QPushButton *view;
+    NoteCard(bool sent,const QString &file,const QString &size,const Theme &colors):
+        mine(sent),name(file),sizeLabel(size),theme(colors) {
+        setObjectName("noteCard");
+        setToolTip(name.toHtmlEscaped()+" · 只读");
+        view=new QPushButton("查看",this);
+        view->setObjectName("viewNote");
+        view->setAccessibleName("查看只读笔记 "+name);
+        view->setAutoDefault(false);
+        view->setCursor(Qt::PointingHandCursor);
+        view->setFixedSize(58,30);
+    }
+};
+
 class MessageDelegate final : public QStyledItemDelegate {
     const Theme &colors;
     QListWidget *list;
@@ -181,6 +288,9 @@ class MessageDelegate final : public QStyledItemDelegate {
 public:
     MessageDelegate(QListWidget *parent,const Theme &theme):QStyledItemDelegate(parent),colors(theme),list(parent) {}
     QSize sizeHint(const QStyleOptionViewItem &opt,const QModelIndex &index) const override {
+        if (index.data(Qt::UserRole+4).toBool()) {
+            return {100,101};
+        }
         return {100,textBounds(opt,index).height()+56};
     }
     void paint(QPainter *p,const QStyleOptionViewItem &opt,const QModelIndex &index) const override {
@@ -197,6 +307,10 @@ public:
         p->setPen(colors.m_clrAccent);
         const auto label=p->fontMetrics().elidedText(index.data(Qt::UserRole+1).toString(),Qt::ElideMiddle,area.width());
         p->drawText(area,Qt::AlignTop|(mine?Qt::AlignRight:Qt::AlignLeft),label);
+        if (index.data(Qt::UserRole+4).toBool()) {
+            p->restore();
+            return;
+        }
         int w=qMin(area.width(),textBounds(opt,index).width()+30);
         QRect bubble(mine?area.right()-w+1:area.left(),area.top()+23,w,area.height()-23);
         p->setBrush(mine?colors.m_clrAccent:colors.m_clrPaper);

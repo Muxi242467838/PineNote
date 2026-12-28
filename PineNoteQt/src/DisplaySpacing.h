@@ -4,11 +4,17 @@
 
 // 行距、围栏留白和清单缩进只影响排版，不能用 mergeBlockFormat 写入撤销栈。
 // Qt 私有块格式表的访问都放在这里。高亮器已负责通知布局更新。
-inline void setBlockSpacing(QTextDocument *doc,const QTextBlock &block,bool opening=false,qreal hanging=0) {
+inline void setBlockSpacing(QTextDocument *doc,const QTextBlock &block,bool opening=false,qreal hanging=0,int leading=100,int picture=0) {
     auto format=block.blockFormat();
     const int gap=opening?8:0;
-    if (format.bottomMargin()==gap&&format.leftMargin()==hanging&&format.textIndent()==-hanging) {
+    // 图片按实际显示高度占位，切回源码或继承到下一段时恢复正文行距。
+    const bool reset=!picture&&format.lineHeightType()==QTextBlockFormat::FixedHeight;
+    if (!reset&&(!picture||(format.lineHeightType()==QTextBlockFormat::FixedHeight&&format.lineHeight()==picture))&&
+        format.bottomMargin()==gap&&format.leftMargin()==hanging&&format.textIndent()==-hanging) {
         return;
+    }
+    if (picture||reset) {
+        format.setLineHeight(picture?picture:leading,picture?QTextBlockFormat::FixedHeight:QTextBlockFormat::ProportionalHeight);
     }
     format.setBottomMargin(gap);
     format.setLeftMargin(hanging);
@@ -99,7 +105,7 @@ inline void setDisplaySpacing(QTextDocument *document,int percent,int start,int 
             oldIndex=data->format;
             auto format=formats->blockFormat(oldIndex);
             replacement=oldIndex;
-            if (format.lineHeightType()!=QTextBlockFormat::ProportionalHeight||format.lineHeight()!=percent) {
+            if (format.lineHeightType()!=QTextBlockFormat::FixedHeight&&format.lineHeight()!=percent) {
                 format.setLineHeight(percent,QTextBlockFormat::ProportionalHeight);
                 replacement=formats->indexForFormat(format);
             }

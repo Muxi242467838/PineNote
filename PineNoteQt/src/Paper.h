@@ -3,6 +3,7 @@
 #ifndef _PINENOTE_PAPER_H_
 #define _PINENOTE_PAPER_H_
 #include "TableEditing.h"
+#include "PictureFocus.h"
 #include "SourceLayout.h"
 #include <QtGui/private/qtextdocumentlayout_p.h>
 #include <QScopedValueRollback>
@@ -19,6 +20,83 @@ public:
             return true;
         }
         return QTextEdit::event(event);
+    }
+
+    // Windows 截图提供位图，资源管理器复制单张图片时通常只提供本地文件地址。
+    static QString clipboardImageFile(const QMimeData *mime) {
+        const auto urls=mime->urls();
+        if (urls.size()!=1||!urls.first().isLocalFile()) {
+            return {};
+        }
+        const auto path=QDir::fromNativeSeparators(urls.first().toLocalFile());
+        const auto suffix=QFileInfo(path).suffix().toLower().toLatin1();
+        static const QList<QByteArray> extra={"webp","tif","tiff","heic","heif","avif","jfif"};
+        if (path.startsWith("//")||(!extra.contains(suffix)&&!QImageReader::supportedImageFormats().contains(suffix))) {
+            return {};
+        }
+        return path;
+    }
+
+    bool canInsertFromMimeData(const QMimeData *mime) const override {
+        return mime&&!isReadOnly()&&(mime->hasImage()||!clipboardImageFile(mime).isEmpty()||
+            QTextEdit::canInsertFromMimeData(mime));
+    }
+
+    void insertFromMimeData(const QMimeData *mime) override {
+        if (!mime||isReadOnly()) {
+            return;
+        }
+        const auto path=clipboardImageFile(mime);
+        if (path.isEmpty()&&!mime->hasImage()) {
+            QTextEdit::insertFromMimeData(mime);
+            return;
+        }
+        QImage image;
+        // 复制图片文件时优先解码源文件，剪贴板中的位图可能只是缩略图。
+        if (!path.isEmpty()) {
+            image=NoteImage::read(path);
+        }
+        if (image.isNull()&&mime->hasImage()) {
+            const auto value=mime->imageData();
+            image=qvariant_cast<QImage>(value);
+            if (image.isNull()) {
+                image=qvariant_cast<QPixmap>(value).toImage();
+            }
+        }
+        if (image.isNull()||qint64(image.width())*image.height()>40000000) {
+            QMessageBox::warning(this,"粘贴图片","无法读取图片，或图片超过 4000 万像素。");
+            return;
+        }
+
+        // 已保存的笔记使用相对路径。未命名笔记先落在应用数据目录，首次保存后绝对路径仍有效。
+        const auto root=m_pSyntax->m_strRoot;
+        const QDir folder(root.isEmpty()?DataRoot():root);
+        const auto relative="assets/"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".png";
+        const auto target=folder.absoluteFilePath(relative);
+        QSaveFile file(target);
+        if (!folder.mkpath("assets")||!file.open(QIODevice::WriteOnly)||!image.save(&file,"PNG")||!file.commit()) {
+            QMessageBox::warning(this,"粘贴图片失败","无法保存图片，请检查目录权限和磁盘空间。\n"+target);
+            return;
+        }
+
+        // 图片预览只识别独立段落。分行、替换选区和插入链接一起撤销。
+        const auto link=QString::fromLatin1(QUrl::toPercentEncoding(root.isEmpty()?target:relative,"/:"));
+        auto cursor=textCursor();
+        cursor.beginEditBlock();
+        cursor.removeSelectedText();
+        if (!cursor.atBlockStart()) {
+            cursor.insertBlock();
+        }
+        cursor.insertText("![图片]("+link+")");
+        // 行尾原有换行时直接移到下一段，避免在图片下方再插一个空段。
+        if (cursor.atBlockEnd()&&cursor.block().next().isValid()) {
+            cursor.movePosition(QTextCursor::NextBlock);
+        } else {
+            cursor.insertBlock();
+        }
+        cursor.endEditBlock();
+        setTextCursor(cursor);
+        ensureCursorVisible();
     }
 
     bool updatingFormats=false;
@@ -69,6 +147,7 @@ public:
         setTabStopDistance(48);
         document()->setDocumentMargin(12);
         m_pSyntax=new Markdown(document(),_objTheme);
+        viewport()->setMouseTracking(true);
         connect(document(),&QTextDocument::contentsChange,this,[this](int position,int removed,int added) {
             if (updatingFormats||!document()->isLayoutEnabled()||(!removed&&!added)) {
                 return;
@@ -85,6 +164,9 @@ public:
         connect(verticalScrollBar(),&QScrollBar::valueChanged,this,[this]()
         {
             FinishLanguage(true);
+            if (viewport()->underMouse()) {
+                updateTaskCursor(viewport()->mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
+            }
         });
         connect(this,&QTextEdit::cursorPositionChanged,this,&Paper::TrackCaret);
     }
@@ -121,6 +203,154 @@ public:
         FinishLanguage(true);
     }
 
+    QSize imageArea() const {
+        const int usable=viewport()->width()-2*qCeil(document()->documentMargin());
+        // 长截图随正文滚动，避免压缩到一屏后无法读字。导出仍按分页高度适配。
+        return {qMax(1,usable),isReadOnly()&&m_pSyntax->allowLocalImages?qMax(1,viewport()->height()*9/10):16000};
+    }
+
+    QPointer<PictureFocus> pictureFocus;
+    QCache<qint64,QImage> scaledPictures{32768};
+
+    QRect pictureRect(const Markdown::Decoration &mark,int top) const {
+        const auto size=m_pSyntax->pictureSize(mark.imageSize);
+        return QRect(QPoint((viewport()->width()-size.width())/2,top+Markdown::imageGap),size);
+    }
+
+    const Markdown::Decoration *pictureAt(const QTextBlock &block,QPoint point,QRect &rect) const {
+        if (!block.isValid()||m_pSyntax->m_bPlain||m_pSyntax->m_bLiteral||block.blockNumber()==m_pSyntax->m_nCaret) {
+            return nullptr;
+        }
+        const auto mark=dynamic_cast<const Markdown::Decoration*>(block.userData());
+        if (!mark||mark->kind!=Markdown::Decoration::Picture) {
+            return nullptr;
+        }
+        const auto bounds=document()->documentLayout()->blockBoundingRect(block);
+        rect=pictureRect(*mark,qFloor(bounds.top())-verticalScrollBar()->value());
+        return rect.contains(point)?mark:nullptr;
+    }
+
+    // 直接按目标设备的物理像素缩放，滚动和光标重绘复用同一张预览。
+    void drawPicture(QPainter &p,const QRect &target,const QImage &source) {
+        const auto transform=p.deviceTransform();
+        const auto pixels=transform.mapRect(QRectF(target)).toRect();
+        if (pixels.isEmpty()) {
+            return;
+        }
+        const auto dest=transform.inverted().mapRect(QRectF(pixels));
+        if (pixels.width()>=source.width()||pixels.height()>=source.height()||
+            qint64(pixels.width())*pixels.height()>8000000) {
+            p.setRenderHint(QPainter::SmoothPixmapTransform,pixels.size()!=source.size());
+            p.drawImage(dest,source);
+            return;
+        }
+        auto scaled=scaledPictures.object(source.cacheKey());
+        if (!scaled||scaled->size()!=pixels.size()) {
+            auto fit=source.scaled(pixels.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+            if (fit.isNull()||!scaledPictures.insert(source.cacheKey(),new QImage(fit),int(fit.sizeInBytes()/1024)+1)) {
+                p.drawImage(dest,source);
+                return;
+            }
+            scaled=scaledPictures.object(source.cacheKey());
+        }
+        p.setRenderHint(QPainter::SmoothPixmapTransform,false);
+        p.drawImage(dest,*scaled);
+    }
+
+    QList<int> originalSizes;
+    int wheelRemainder=0;
+    QLabel *zoomHint=nullptr;
+    QTimer hideZoom;
+
+    const QList<int> &unscaledSizes() const {
+        return m_pSyntax->zoomPercent==100?m_pSyntax->sizes:originalSizes;
+    }
+
+    // 以设置中的字号为基准，避免反复缩放产生舍入误差。最后一项是行距比例。
+    void applySizes(const QList<int> &sizes) {
+        originalSizes=sizes;
+        m_pSyntax->sizes=sizes;
+        for (int i=0;i<8;++i) {
+            m_pSyntax->sizes[i]=qMax(1,qRound(originalSizes[i]*m_pSyntax->zoomPercent/100.0));
+        }
+    }
+
+    void positionZoomHint() {
+        zoomHint->move(16,qMax(0,height()-zoomHint->height()-16));
+    }
+
+    void wheelEvent(QWheelEvent *event) override {
+        if (!(event->modifiers()&Qt::ControlModifier)||isReadOnly()) {
+            wheelRemainder=0;
+            QTextEdit::wheelEvent(event);
+            return;
+        }
+        event->accept();
+        if (m_bComposing) {
+            return;
+        }
+        const int delta=event->angleDelta().y()?event->angleDelta().y():event->pixelDelta().y();
+        if (!delta) {
+            return;
+        }
+        wheelRemainder+=delta;
+        const int steps=wheelRemainder/120;
+        wheelRemainder%=120;
+        const int next=qBound(50,m_pSyntax->zoomPercent+steps*10,200);
+        if (next!=m_pSyntax->zoomPercent) {
+            const auto base=unscaledSizes();
+            m_pSyntax->zoomPercent=next;
+            applySizes(base);
+            Mode(m_pSyntax->m_bPlain,m_pSyntax->m_bLiteral);
+        }
+        if (!zoomHint) {
+            zoomHint=new QLabel(this);
+            zoomHint->setObjectName("zoomHint");
+            zoomHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+            hideZoom.setSingleShot(true);
+            connect(&hideZoom,&QTimer::timeout,zoomHint,&QWidget::hide);
+        }
+        zoomHint->setText(QString::number(next)+"%");
+        zoomHint->adjustSize();
+        positionZoomHint();
+        zoomHint->show();
+        zoomHint->raise();
+        hideZoom.start(850);
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        if (pictureFocus) {
+            pictureFocus->setGeometry(this->rect());
+        }
+        if (zoomHint) {
+            positionZoomHint();
+        }
+        QTextEdit::resizeEvent(event);
+        if (!m_pSyntax||imageArea()==m_pSyntax->previewArea) {
+            return;
+        }
+        m_pSyntax->previewArea=imageArea();
+        if (!m_pSyntax->hasPictures||m_pSyntax->m_bPlain||!document()->isLayoutEnabled()) {
+            return;
+        }
+        // 窗口和侧栏改变可用宽度时只调整已有图片，不重新读取文件或高亮全文。
+        const QScopedValueRollback<bool> formatting(updatingFormats,true);
+        int first=-1,last=0;
+        for (auto block=document()->begin();block.isValid();block=block.next()) {
+            const auto mark=dynamic_cast<Markdown::Decoration*>(block.userData());
+            if (mark&&mark->kind==Markdown::Decoration::Picture) {
+                m_pSyntax->reservePicture(block,mark->imageSize);
+                if (first<0) {
+                    first=block.position();
+                }
+                last=block.position()+block.length();
+            }
+        }
+        if (first>=0) {
+            document()->markContentsDirty(first,last-first);
+        }
+    }
+
     void setPageInset(int pixels) {
         if (viewportMargins().left()!=pixels) {
             setViewportMargins(pixels,0,pixels,0);
@@ -145,6 +375,10 @@ public:
     }
 
     void loadNote(const QString &text,bool source,bool literal) {
+        if (pictureFocus) {
+            pictureFocus->close();
+        }
+        scaledPictures.clear();
         // 先设首段格式，随后插入的段落继承行距。避免载入长文后再遍历格式化一次。
         auto doc=document();
         doc->setLayoutEnabled(false);
@@ -156,6 +390,8 @@ public:
         m_pSyntax->m_nOffset=0;
         doc->clear();
         m_pSyntax->emptyCodeLines.clear();
+        m_pSyntax->hasPictures=false;
+        m_pSyntax->previewArea=imageArea();
         QTextCursor cursor(doc);
         QTextBlockFormat spacing;
         spacing.setLineHeight(m_pSyntax->sizes[8],QTextBlockFormat::ProportionalHeight);
@@ -409,12 +645,57 @@ public:
         }
     }
 
+    // 手形和点击共用同一片热区，折行清单只认首行的勾选框。
+    const Markdown::Decoration *taskAt(const QTextBlock &block,QPoint point,Qt::KeyboardModifiers modifiers) const {
+        if (!block.isValid()||modifiers!=Qt::NoModifier||m_bComposing||isReadOnly()||
+            m_pSyntax->m_bPlain||m_pSyntax->m_bLiteral||block.blockNumber()==m_pSyntax->m_nCaret) {
+            return nullptr;
+        }
+        const auto task=dynamic_cast<const Markdown::Decoration*>(block.userData());
+        if (!task||task->checkPosition<0) {
+            return nullptr;
+        }
+        const auto line=document()->documentLayout()->blockBoundingRect(block)
+                            .translated(0,-verticalScrollBar()->value()).toAlignedRect();
+        const auto box=checkRect(block,line);
+        return box.isValid()&&box.adjusted(-4,-4,4,4).contains(point)?task:nullptr;
+    }
+
+    void updateTaskCursor(QPoint point,Qt::KeyboardModifiers modifiers) {
+        QRect rect;
+        const auto block=cursorForPosition(point).block();
+        const bool hand=taskAt(block,point,modifiers)||(modifiers==Qt::NoModifier&&pictureAt(block,point,rect));
+        if (hand) {
+            viewport()->setCursor(Qt::PointingHandCursor);
+        } else if (viewport()->cursor().shape()==Qt::PointingHandCursor) {
+            viewport()->setCursor(Qt::IBeamCursor);
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override {
+        QTextEdit::mouseMoveEvent(event);
+        if (event->buttons()==Qt::NoButton) {
+            updateTaskCursor(event->position().toPoint(),event->modifiers());
+        }
+    }
+
     // 预览区优先处理表格、任务框和语言标签，其他位置沿用文本选择。
     void mousePressEvent(QMouseEvent *_pEvent) override
     {
         const QPoint c_ptMouse=_pEvent->position().toPoint();
         auto objCursor=cursorForPosition(c_ptMouse);
         const auto c_objBlock=objCursor.block();
+        if (_pEvent->button()==Qt::LeftButton&&!m_bComposing&&_pEvent->modifiers()==Qt::NoModifier) {
+            QRect rect;
+            if (auto mark=pictureAt(c_objBlock,c_ptMouse,rect)) {
+                if (auto image=m_pSyntax->Preview(mark->imagePath)) {
+                    const auto relative=c_ptMouse-rect.topLeft();
+                    const QPointF focus(relative.x()*double(image->width())/rect.width(),relative.y()*double(image->height())/rect.height());
+                    pictureFocus=new PictureFocus(this,*image,m_pSyntax->m_objTheme.m_clrPaper,focus);
+                    return;
+                }
+            }
+        }
         if (_pEvent->button()==Qt::LeftButton&&!m_bComposing&&!m_pSyntax->m_bPlain&&!isReadOnly())
         {
             auto table=TableEditing::row(c_objBlock);
@@ -428,17 +709,11 @@ public:
                     return;
                 }
             }
-            auto task=dynamic_cast<const Markdown::Decoration*>(c_objBlock.userData());
-            if (task&&task->checkPosition>=0&&!m_pSyntax->m_bLiteral&&
-                c_objBlock.blockNumber()!=m_pSyntax->m_nCaret&&_pEvent->modifiers()==Qt::NoModifier) {
-                const auto line=document()->documentLayout()->blockBoundingRect(c_objBlock)
-                                    .translated(0,-verticalScrollBar()->value()).toAlignedRect();
-                if (checkRect(c_objBlock,line).adjusted(-4,-4,4,4).contains(c_ptMouse)) {
-                    objCursor.setPosition(c_objBlock.position()+task->checkPosition);
-                    objCursor.movePosition(QTextCursor::Right,QTextCursor::KeepAnchor);
-                    objCursor.insertText(task->kind==Markdown::Decoration::Task?"x":" ");
-                    return;
-                }
+            if (const auto task=taskAt(c_objBlock,c_ptMouse,_pEvent->modifiers())) {
+                objCursor.setPosition(c_objBlock.position()+task->checkPosition);
+                objCursor.movePosition(QTextCursor::Right,QTextCursor::KeepAnchor);
+                objCursor.insertText(task->kind==Markdown::Decoration::Task?"x":" ");
+                return;
             }
             // 用文档光标跟踪语言名称的范围，提交时保留围栏和后面的参数。
             if (IsHeader(c_objBlock)&&!m_pSyntax->m_bLiteral&&badgeRect(c_objBlock).contains(c_ptMouse))
@@ -485,8 +760,8 @@ public:
         return name.isEmpty()?QStringLiteral("代码"):name;
     }
     QFont badgeFont() const {
-        QFont font(DesktopPlatform::defaults().textFont,10,QFont::DemiBold);
-        return font;
+        QFont font(DesktopPlatform::defaults().textFont,10,QFont::Bold);
+        return smoothFont(font);
     }
     // 鼠标和勾选框共用第一行的位置，清单折行时仍与首行对齐。
     static QRect checkRect(const QTextBlock &block,const QRect &bounds) {
@@ -548,7 +823,10 @@ public:
             painting=false;
         };
         for (auto block=first;block.isValid();block=block.next()) {
-            const auto bounds=layout->blockBoundingRect(block).translated(0,-offset);
+            auto bounds=layout->blockBoundingRect(block).translated(0,-offset);
+            if (const auto mark=dynamic_cast<Markdown::Decoration*>(block.userData());mark&&mark->kind==Markdown::Decoration::Picture) {
+                bounds.setHeight(m_pSyntax->pictureSize(mark->imageSize).height()+2*Markdown::imageGap);
+            }
             if (bounds.top()>=bottom) {
                 break;
             }
@@ -594,7 +872,7 @@ public:
         painter.setRenderHint(QPainter::Antialiasing,false);
         painter.fillRect(rect,head?theme.m_clrShade:theme.m_clrPaper);
         auto cellFont=m_pSyntax->faces.font(qMax(8,m_pSyntax->sizes[7]-1));
-        cellFont.setWeight(head?QFont::DemiBold:QFont::Normal);
+        cellFont.setWeight(head?QFont::Bold:QFont::Normal);
         painter.setFont(cellFont);
         const auto metrics=painter.fontMetrics();
         for (int col=0;col<columns;++col) {
@@ -683,10 +961,9 @@ public:
             if (mark->kind==Mark::Quote) {
                 painter.fillRect(6,line.y(),3,line.height(),theme.m_clrAccent);
             } else if (mark->kind==Mark::Picture) {
-                // 缓存可能已淘汰图片，行内仅保留路径。
+                // 按正文区居中，缓存淘汰后仍可按路径重新加载。
                 if (auto image=m_pSyntax->Preview(mark->imagePath)) {
-                    auto size=image->size().scaled(image->size().boundedTo(line.size()),Qt::KeepAspectRatio);
-                    painter.drawImage(QRect(line.topLeft(),size),*image);
+                    drawPicture(painter,pictureRect(*mark,line.top()),*image);
                 }
             } else {
                 const auto box=checkRect(block,line);

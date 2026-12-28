@@ -1,6 +1,15 @@
 #pragma once
 #include "Chrome.h"
 
+// 选项标题优先使用字体自带的粗体轮廓，缩放时保留中文笔画间隙。
+inline void styleSettingTitle(QWidget *widget,const QString &name="fieldLabel") {
+    widget->setObjectName(name);
+    QFont face(DesktopPlatform::defaults().textFont);
+    face.setWeight(QFont::Bold);
+    face.setPointSizeF(11.5);
+    widget->setFont(smoothFont(face));
+}
+
 class SettingSwitch : public QPushButton {
     const Theme &theme;
     QString detail;
@@ -16,7 +25,7 @@ class SettingSwitch : public QPushButton {
 public:
     SettingSwitch(const QString &title,const QString &description,const Theme &colors,QWidget *parent)
         :QPushButton(title,parent),theme(colors),detail(description) {
-        setObjectName("prefToggle");
+        styleSettingTitle(this,"prefToggle");
         setCheckable(true);
         setAutoDefault(false);
         setAccessibleDescription(detail);
@@ -45,9 +54,7 @@ protected:
         p.setBrush(panel);
         p.setPen(hasFocus()?QPen(theme.m_clrAccent):QPen(Qt::NoPen));
         p.drawRoundedRect(rect().adjusted(1,1,-1,-1),9,9);
-        auto main=font();
-        main.setWeight(QFont::DemiBold);
-        p.setFont(main);
+        p.setFont(font());
         p.setPen(theme.m_clrInk);
         const int available=textWidth(width());
         p.drawText(QRect(15,7,available,23),Qt::AlignVCenter,p.fontMetrics().elidedText(text(),Qt::ElideRight,available));
@@ -122,7 +129,7 @@ protected:
         p.setPen(isChecked()?theme.m_clrAccent:theme.m_clrInk);
         auto f=font();
         f.setWeight(isChecked()?QFont::Bold:QFont::Normal);
-        p.setFont(f);
+        p.setFont(isChecked()?smoothFont(f):f);
         p.drawText(QRect(0,54,width(),25),Qt::AlignCenter,text());
     }
 };

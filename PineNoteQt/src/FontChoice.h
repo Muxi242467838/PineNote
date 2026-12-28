@@ -43,15 +43,13 @@ class FontPickerFrame : public QFrame {
 public:
     FontPickerFrame(const Theme &theme,QWidget *owner)
         :QFrame(owner,Qt::Popup|Qt::FramelessWindowHint),colors(theme) {
-        setAttribute(Qt::WA_TranslucentBackground);
+        new WindowOutline(this,8);
     }
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(colors.m_clrMuted);
-        painter.setBrush(colors.m_clrPaper);
-        painter.drawRoundedRect(rect().adjusted(1,1,-1,-1),8,8);
+        painter.fillRect(rect(),colors.m_clrPaper);
     }
 };
 

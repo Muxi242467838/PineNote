@@ -12,6 +12,10 @@ public:
     int m_nTheme=2;
     QList<int> sizes{25,21,18,16,15,14,13,14,115};
     EditorFonts faces;
+    static constexpr int defaultSidebar=221;
+    static constexpr int minSidebar=190;
+    static constexpr int maxSidebar=600;
+    int sidebarWidth=defaultSidebar;
     int m_nMargin=32;
     bool m_bFast=true;
     bool m_bLiteral=false;
@@ -68,6 +72,7 @@ public:
         for (int i=0;i<objResult.sizes.size() && i<sizesJson.size();++i) {
             objResult.sizes[i]=qBound(i==8?100:8,sizesJson.at(i).toInt(objResult.sizes[i]),i==8?220:64);
         }
+        objResult.sidebarWidth=qBound(minSidebar,c_objJson["sidebarWidth"].toInt(defaultSidebar),maxSidebar);
         objResult.m_nMargin=qBound(0,c_objJson["margin"].toInt(32),500);
         objResult.m_bFast=c_objJson["fast"].toBool(true);
         objResult.m_bLiteral=c_objJson["literal"].toBool(false);
@@ -101,6 +106,7 @@ public:
         }
         objData["typography"]=sizesJson;
         objData["fonts"]=faces.toJson();
+        objData["sidebarWidth"]=sidebarWidth;
         objData["margin"]=m_nMargin;
         objData["fast"]=m_bFast;
         objData["literal"]=m_bLiteral;
@@ -201,7 +207,7 @@ class OptionsDialog : public QDialog
             number->setFixedSize(24,24);
             number->setAlignment(Qt::AlignCenter);
             auto title=new QLabel(titles[i],guide);
-            title->setObjectName("fieldLabel");
+            styleSettingTitle(title);
             auto hint=new QLabel(details[i],guide);
             hint->setWordWrap(true);
             hint->setObjectName("stepDetail");
@@ -293,11 +299,37 @@ class OptionsDialog : public QDialog
             m_pError->setText(issue);
             return;
         }
-        if (!m_objDraft.Save()) {
+        auto pending=m_objDraft;
+        if (beforeSave) {
+            beforeSave(pending);
+        }
+        if (!pending.Save()) {
             m_pError->setText("无法写入设置文件");
             return;
         }
+        m_objDraft=pending;
         accept();
+    }
+
+    // 只在主窗口按下鼠标时收起，不拦截这次点击，也不影响设置里的下拉菜单。
+    bool eventFilter(QObject *target,QEvent *event) override {
+        if (event->type()==QEvent::MouseButtonPress||event->type()==QEvent::NonClientAreaMouseButtonPress) {
+            auto widget=qobject_cast<QWidget*>(target);
+            if (widget&&widget->window()==parentWidget()) {
+                hide();
+            }
+        }
+        return QDialog::eventFilter(target,event);
+    }
+
+    void showEvent(QShowEvent *event) override {
+        QDialog::showEvent(event);
+        qApp->installEventFilter(this);
+    }
+
+    void hideEvent(QHideEvent *event) override {
+        qApp->removeEventFilter(this);
+        QDialog::hideEvent(event);
     }
 
     // 无边框窗口只允许从标题区域开始拖动。
@@ -320,12 +352,14 @@ public:
         return m_objDraft;
     }
 
+    std::function<void(Preferences &)> beforeSave;
+
     OptionsDialog(const Preferences &_objPrefs,const Theme &_objTheme,QWidget *_pParent):QDialog(_pParent),colors(_objTheme),m_objDraft(_objPrefs)
     {
         setWindowTitle("PineNote 设置");
         setAttribute(Qt::WA_DontShowOnScreen,_pParent&&_pParent->testAttribute(Qt::WA_DontShowOnScreen));
         setWindowFlags(Qt::Dialog|Qt::FramelessWindowHint);
-        setAttribute(Qt::WA_TranslucentBackground);
+        new WindowOutline(this,12);
         const auto area=(_pParent?_pParent->screen():screen())->availableGeometry().size();
         resize(QSize(916,590).boundedTo(area-QSize(24,28)));
         auto *pBorder=new QVBoxLayout(this);
@@ -408,7 +442,7 @@ public:
         auto marginText=new QVBoxLayout;
         marginText->setSpacing(3);
         auto marginTitle=new QLabel("正文左右边距",this);
-        marginTitle->setObjectName("fieldLabel");
+        styleSettingTitle(marginTitle);
         marginText->addWidget(marginTitle);
         auto marginTip=new QLabel("两侧等宽，窄窗口自动缩小。",this);
         marginTip->setObjectName("settingsHint");

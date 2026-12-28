@@ -1,4 +1,6 @@
 #pragma once
+#include <QtGui/QImage>
+#include <QtGui/QRegion>
 #include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QHash>
@@ -13,6 +15,8 @@ struct Defaults {
     QHash<QString,QString> fontNames;
 };
 const Defaults &defaults();
+QRegion clipWindow(quintptr handle,int radius,int thickness);
+QImage decodePicture(const QString &path,qint64 budget);
 
 // 每份数据目录独立。系统存储不可用时返回空或失败，不能降级为明文。
 inline constexpr int sessionBytes=32;

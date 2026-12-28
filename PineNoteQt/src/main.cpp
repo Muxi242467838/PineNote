@@ -10,6 +10,7 @@ int main(int _nArgc,char **_ppArgv)
     QApplication objApp(_nArgc,_ppArgv);
     QCoreApplication::setApplicationName("PineNoteQt");
     QApplication::setStyle("Fusion");
+    QApplication::setFont(smoothFont(QApplication::font()));
 #ifdef PINE_CHECK
     // 测试窗口构造时就会加载配置，必须先隔离数据目录。
     QTemporaryDir objConfig;
@@ -23,11 +24,11 @@ int main(int _nArgc,char **_ppArgv)
 #ifdef PINE_CHECK
     return CheckEditor(objWindow);
 #else
-    // 从资源管理器拖入笔记时，按完整路径打开第一个文件。
+    // 从资源管理器启动时区分笔记和文件夹。
     const auto c_lstArgs=objApp.arguments();
     if (c_lstArgs.size()>1)
     {
-        objWindow.Open(QFileInfo(c_lstArgs[1]).absoluteFilePath());
+        objWindow.openPath(c_lstArgs[1]);
     }
     objWindow.show();
     return objApp.exec();

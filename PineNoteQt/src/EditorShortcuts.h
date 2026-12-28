@@ -43,7 +43,8 @@ inline const QList<EditorShortcut> &editorShortcuts() {
         {"大纲","Ctrl+Shift+1","视图",false},
         {"切换侧栏","Ctrl+Shift+L","视图",false},
         {"设置","Ctrl+,","视图",false},
-        {"快捷键","F1","视图",false}
+        {"快捷键","F1","视图",false},
+        {"打开文件夹","Ctrl+Shift+O","文件",false}
     };
     return items;
 }

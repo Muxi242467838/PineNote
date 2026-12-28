@@ -69,6 +69,17 @@ inline int checkDecorations(Theme &theme) {
         metadata(block.next())->kind!=Mark::Quote||metadata(edit.document()->findBlockByNumber(4))) {
         return 272;
     }
+    // 验证悬停不会改动正文，移出勾选区后恢复文本指针。
+    auto handAt=[&](int offset) {
+        const auto area=edit.document()->documentLayout()->blockBoundingRect(block).toAlignedRect();
+        const auto pos=Paper::checkRect(block,area).center()+QPoint(offset,0);
+        QMouseEvent move(QEvent::MouseMove,pos,edit.viewport()->mapToGlobal(pos),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(edit.viewport(),&move);
+        return edit.viewport()->cursor().shape()==Qt::PointingHandCursor;
+    };
+    if (!edit.viewport()->hasMouseTracking()||!handAt(0)||handAt(30)||edit.toPlainText()!=sample) {
+        return 425;
+    }
     auto click=[&](QTextBlock line,int offset=0) {
         const auto area=edit.document()->documentLayout()->blockBoundingRect(line).toAlignedRect();
         const auto box=Paper::checkRect(line,area);
@@ -79,7 +90,7 @@ inline int checkDecorations(Theme &theme) {
         QApplication::sendEvent(edit.viewport(),&up);
     };
     click(block);
-    if (block.text()!="- [x] 整理资料"||!metadata(block)||metadata(block)->kind!=Mark::Done) {
+    if (!handAt(0)||block.text()!="- [x] 整理资料"||!metadata(block)||metadata(block)->kind!=Mark::Done) {
         return 273;
     }
     edit.undo();
@@ -93,6 +104,9 @@ inline int checkDecorations(Theme &theme) {
         return 275;
     }
     edit.Mode(false,true);
+    if (handAt(0)) {
+        return 426;
+    }
     click(block);
     edit.Mode(true,false);
     if (metadata(block)||edit.toPlainText()!=sample) {

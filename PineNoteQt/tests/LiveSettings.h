@@ -1,6 +1,6 @@
 #pragma once
 
-// 通过主窗口的真实入口提交草稿，覆盖模态窗口销毁和整窗换肤之后的状态。
+// 通过主窗口的真实入口提交草稿，覆盖设置窗口收起、销毁和整窗换肤之后的状态。
 inline int checkLiveSettings(Window &window,Paper &edit) {
     QAction *settings=nullptr;
     QAction *source=nullptr;
@@ -15,6 +15,33 @@ inline int checkLiveSettings(Window &window,Paper &edit) {
     if (!settings||!source||!outline) {
         return 311;
     }
+    settings->trigger();
+    auto draft=window.findChild<QSpinBox*>("margin");
+    if (!draft||!draft->isVisible()||QApplication::activeModalWidget()) {
+        return 489;
+    }
+    const int oldMargin=Preferences::Load().m_nMargin;
+    draft->setValue(oldMargin==75?85:75);
+    const int changed=draft->value();
+    auto popup=dynamic_cast<OptionsDialog*>(draft->window());
+    QPushButton probe(&window);
+    probe.setCheckable(true);
+    probe.show();
+    const QPoint point(3,3);
+    QMouseEvent press(QEvent::MouseButtonPress,point,probe.mapToGlobal(point),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(&probe,&press);
+    QMouseEvent release(QEvent::MouseButtonRelease,point,probe.mapToGlobal(point),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(&probe,&release);
+    probe.hide();
+    if (!popup||popup->isVisible()||!probe.isChecked()||Preferences::Load().m_nMargin!=oldMargin) {
+        return 490;
+    }
+    settings->trigger();
+    if (!popup->isVisible()||draft->value()!=changed) {
+        return 491;
+    }
+    popup->reject();
+    DrainEvents(20);
     QFile report("ui-settings.log");
     if (!report.open(QIODevice::WriteOnly|QIODevice::Truncate)) {
         return 312;
@@ -108,8 +135,9 @@ inline int checkLiveSettings(Window &window,Paper &edit) {
                 dialog->reject();
             }
         });
-        timer.start(0);
         settings->trigger();
+        timer.start(0);
+        DrainEvents(30);
         if (apply.isValid()) {
             const auto saved=apply.elapsed();
             edit.viewport()->grab();

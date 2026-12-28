@@ -1,6 +1,7 @@
 #pragma once
 #include "Paper.h"
 #include "FontChoice.h"
+#include "SettingsControls.h"
 
 class SettingsNumber : public QSpinBox {
 public:
@@ -101,7 +102,7 @@ class TypographyPane : public QWidget {
             auto column=new QVBoxLayout();
             column->setSpacing(6);
             auto caption=new QLabel(titles[i],panel);
-            caption->setObjectName("fieldLabel");
+            styleSettingTitle(caption);
             auto box=new FontChoice(theme,panel);
             box->setObjectName(ids[i]);
             box->setAccessibleName(titles[i]);
@@ -211,7 +212,7 @@ class TypographyPane : public QWidget {
             grid->addWidget(stepControl(editors[index]),row,3,1,3,Qt::AlignRight);
         }
         auto label=new QLabel("标题字号",panel);
-        label->setObjectName("fieldLabel");
+        styleSettingTitle(label);
         grid->addWidget(label,3,0,1,6);
         for (int i=0;i<6;++i) {
             const int row=4+i/2;

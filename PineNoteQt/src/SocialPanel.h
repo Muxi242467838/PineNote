@@ -6,12 +6,12 @@
 #include "PeerDialogs.h"
 #include "LoginTicket.h"
 #include "Preferences.h"
-#include "Nearby.h"
+#include "ShareDialogs.h"
 #include "Sidebar.h"
 
 class SocialPanel : public QObject
 {
-    const Theme &colors;
+    Theme &colors;
     LocalUsers m_objStore;
     Preferences &prefs;
     LoginTicket ticket{m_objStore};
@@ -22,6 +22,7 @@ class SocialPanel : public QObject
     QPushButton *m_pBottom;
     QTimer m_objPoll;
     qint64 m_iVersion=-1;
+    QHash<QPair<qint64,qint64>,QString> chatDrafts;
 
     // 登录、注册和原版账号验证共用一个窗口，只有验证成功才切换当前用户。
     void Login()
@@ -121,7 +122,7 @@ class SocialPanel : public QObject
             }
             objDialog.accept();
         });
-        objDialog.exec();
+        objDialog.showUntilClosed();
         Refresh();
     }
 
@@ -183,6 +184,8 @@ class SocialPanel : public QObject
         connect(pBody,&QLineEdit::textChanged,pSend,[pSend](const QString &text){
             pSend->setEnabled(!text.trimmed().isEmpty());
         });
+        const auto conversation=qMakePair(c_iMe,_iPeer);
+        pBody->setText(chatDrafts.take(conversation));
         pSend->setObjectName("primary");
         pSend->setDefault(true);
         pRow->addWidget(pSend);
@@ -209,7 +212,7 @@ class SocialPanel : public QObject
             const bool remote=login.startsWith("@lan/");
             const bool linked=row.value(4).toBool();
             rank=row.value(3).toInt();
-            bio=row.value(2).toString();
+            bio=remote?(linked?m_objStore.peerBio(_iPeer):QString()):row.value(2).toString();
             identity=remote?"局域网   ·   "+login.mid(5,10):"本机账号   ·   ID "+QString::number(_iPeer+100000);
             QString status=identity;
             QString notice;
@@ -240,7 +243,8 @@ class SocialPanel : public QObject
             }
         };
         connect(details,&QPushButton::clicked,&objChat,[&]() {
-            if (inspectPeer(&objChat,colors,name,identity,bio,rank,false)!=PeerAction::Remove) {
+            updatePeer();
+            if (!details->isEnabled()||inspectPeer(&objChat,colors,name,identity,bio,rank,false)!=PeerAction::Remove) {
                 return;
             }
             if (m_objLan.Change(_iPeer,"删除")) {
@@ -252,22 +256,65 @@ class SocialPanel : public QObject
         });
         qint64 first=0;
         qint64 last=0;
+        QHash<qint64,QListWidgetItem*> unconfirmed;
+        auto updateDelivery=[&] {
+            if (unconfirmed.isEmpty()) {
+                return;
+            }
+            auto rows=m_objStore.Run("SELECT n.seq FROM note_shares n JOIN lan_events e ON "
+                "e.owner=n.sender AND e.peer=n.target AND e.token=n.token WHERE n.sender=? AND n.target=? AND e.status='note1'",{c_iMe,_iPeer});
+            if (!rows.isActive()) {
+                return;
+            }
+            QSet<qint64> waiting;
+            while (rows.next()) {
+                waiting.insert(rows.value(0).toLongLong());
+            }
+            for (auto it=unconfirmed.begin();it!=unconfirmed.end();) {
+                if (waiting.contains(it.key())) {
+                    ++it;
+                } else {
+                    auto item=it.value();
+                    item->setData(Qt::UserRole+1,item->data(Qt::UserRole+5).toString()+"   ·   已送达");
+                    it=unconfirmed.erase(it);
+                }
+            }
+        };
         auto addMessage=[&](const QSqlQuery &row,bool prepend) {
             const bool mine=row.value(1).toLongLong()==c_iMe;
             const auto time=QDateTime::fromMSecsSinceEpoch(row.value(3).toLongLong()).toString("MM-dd HH:mm");
             auto item=new QListWidgetItem(row.value(2).toString());
+            const bool shared=!row.value(4).isNull();
+            item->setData(Qt::UserRole+4,shared);
             item->setData(Qt::UserRole,mine);
-            item->setData(Qt::UserRole+1,(mine?"我":name)+"    "+time);
+            const auto label=(mine?"我":name)+"    "+time;
+            if (shared&&mine&&row.value(5).toString()!="local") {
+                item->setData(Qt::UserRole+5,label);
+                item->setData(Qt::UserRole+1,label+"   ·   待送达");
+                unconfirmed.insert(row.value(0).toLongLong(),item);
+            } else {
+                item->setData(Qt::UserRole+1,label);
+            }
             item->setData(Qt::UserRole+2,row.value(0));
             item->setData(Qt::UserRole+3,mine?m_objStore.m_strNick:name);
             pHistory->insertItem(prepend?0:pHistory->count(),item);
+            if (shared) {
+                auto card=new NoteCard(mine,item->text(),SharedNoteUi::sizeText(row.value(4).toInt()),colors);
+                pHistory->setItemWidget(item,card);
+                const auto seq=row.value(0).toLongLong();
+                connect(card->view,&QPushButton::clicked,&objChat,[this,&objChat,c_iMe,_iPeer,seq] {
+                    if (m_objStore.m_iUser==c_iMe) {
+                        SharedNoteUi::view(&objChat,colors,prefs,m_objLan,_iPeer,seq);
+                    }
+                });
+            }
         };
         auto markRead=[&]() {
             m_objStore.Run("INSERT INTO seenchat(reader,peer,lastseq) VALUES(?,?,?) ON CONFLICT(reader,peer) DO UPDATE SET lastseq=excluded.lastseq WHERE lastseq<excluded.lastseq",{c_iMe,_iPeer,last});
         };
         // 首次只取最后一页，向前翻时保持原来的消息在视口内。
         auto readOlder=[&]() {
-            auto rows=m_objStore.Run("SELECT seq,sender,body,stamp FROM chat WHERE seq<? AND ((sender=? AND target=?) OR (sender=? AND target=?)) ORDER BY seq DESC LIMIT 61",
+            auto rows=m_objStore.Run("SELECT c.seq,c.sender,coalesce(n.name,c.body),c.stamp,n.bytes,n.bond FROM chat c LEFT JOIN note_shares n ON n.seq=c.seq WHERE c.seq<? AND ((c.sender=? AND c.target=?) OR (c.sender=? AND c.target=?)) ORDER BY c.seq DESC LIMIT 61",
                 {first?first:std::numeric_limits<qint64>::max(),c_iMe,_iPeer,_iPeer,c_iMe});
             auto anchor=pHistory->itemAt(2,1);
             const int offset=anchor?pHistory->visualItemRect(anchor).top():0;
@@ -280,6 +327,7 @@ class SocialPanel : public QObject
                 ++count;
             }
             older->setVisible(count==60 && rows.next());
+            updateDelivery();
             rows.finish();
             pHistory->doItemsLayout();
             if (anchor) {
@@ -299,7 +347,7 @@ class SocialPanel : public QObject
         pBox->insertWidget(3,jump);
         const auto fnRead=[&]() {
             // 正向分批追赶，避免一次收到超过一页时跳过中间消息。
-            auto rows=m_objStore.Run("SELECT seq,sender,body,stamp FROM chat WHERE seq>? AND ((sender=? AND target=?) OR (sender=? AND target=?)) ORDER BY seq LIMIT 100",
+            auto rows=m_objStore.Run("SELECT c.seq,c.sender,coalesce(n.name,c.body),c.stamp,n.bytes,n.bond FROM chat c LEFT JOIN note_shares n ON n.seq=c.seq WHERE c.seq>? AND ((c.sender=? AND c.target=?) OR (c.sender=? AND c.target=?)) ORDER BY c.seq LIMIT 100",
                 {last,c_iMe,_iPeer,_iPeer,c_iMe});
             auto bar=pHistory->verticalScrollBar();
             // 读历史时只提示有新消息，已经在末尾才自动跟随并标记已读。
@@ -312,6 +360,7 @@ class SocialPanel : public QObject
                 }
                 addMessage(rows,false);
             }
+            updateDelivery();
             if (last!=before) {
                 if (follow) {
                     jump->hide();
@@ -361,7 +410,10 @@ class SocialPanel : public QObject
         updatePeer();
         readOlder();
         pBody->setFocus();
-        objChat.exec();
+        objChat.showUntilClosed();
+        if (objChat.dismissedOutside&&!pBody->text().isEmpty()) {
+            chatDrafts.insert(conversation,pBody->text());
+        }
         Refresh();
     }
 
@@ -398,7 +450,7 @@ class SocialPanel : public QObject
             auto name=new QLineEdit(m_objStore.m_strNick,&form);
             name->setMaxLength(20);
             form.body->addWidget(name);
-            form.body->addWidget(new QLabel("个人签名    ·    仅对本机搜索用户可见",&form));
+            form.body->addWidget(new QLabel("个性签名    ·    最多 100 字",&form));
             auto bio=new QLineEdit(&form);
             bio->setMaxLength(100);
             auto row=m_objStore.Run("SELECT bio FROM users WHERE id=?",{c_iMe});
@@ -407,7 +459,7 @@ class SocialPanel : public QObject
             }
             row.finish();
             form.body->addWidget(bio);
-            auto hint=new QLabel("更改只保存在当前版本，原版账号资料不受影响。",&form);
+            auto hint=new QLabel("本机用户可搜索查看。开启局域网发现后，签名会同步给已添加的局域网好友。",&form);
             hint->setObjectName("helper");
             hint->setWordWrap(true);
             form.body->addWidget(hint);
@@ -420,11 +472,12 @@ class SocialPanel : public QObject
                     hint->setText("保存失败，请检查昵称是否为空或稍后重试。");
                     return;
                 }
+                m_objLan.profileChanged();
                 updateName();
                 Refresh();
                 form.accept();
             });
-            form.exec();
+            form.showProfile();
         });
         auto medals=new QPushButton("成就",&objPanel);
         medals->setAutoDefault(false);
@@ -508,7 +561,8 @@ class SocialPanel : public QObject
             pNearby->setText(c_nCount<0?"开启后，同网成员可见昵称与身份短码":
                 QString("同网在线  %1 人     ·     我的短码  %2").arg(c_nCount).arg(QString::fromLatin1(m_objLan.m_bufPublic.toHex().left(10))));
             discover->setText(c_nCount<0?"开启自动发现":"复制短码");
-            auto objRows=m_objStore.Run("SELECT u.id,u.nick,l.accepted,l.sender,u.login,coalesce((SELECT level FROM peer_levels WHERE peer=u.id),(SELECT min(9999,1+coalesce(sum(typed),0)/1000) FROM typing_runs WHERE uid=u.id)),u.bio FROM users u LEFT JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id) WHERE u.id<>? AND (u.login NOT LIKE '@lan/%' OR l.sender IS NOT NULL) AND ((?='' AND l.sender IS NOT NULL) OR (?<>'' AND (instr(lower(u.nick),lower(?)) OR (u.login LIKE '@lan/%' AND instr(substr(u.login,6,10),lower(?))) OR CAST(u.id+100000 AS TEXT)=?))) ORDER BY l.accepted,u.id DESC LIMIT 200",{c_iMe,c_iMe,c_iMe,c_strTerm,c_strTerm,c_strTerm,c_strTerm,c_strTerm});
+            auto objRows=m_objStore.Run("SELECT u.id,u.nick,l.accepted,l.sender,u.login,coalesce((SELECT level FROM peer_levels WHERE peer=u.id),(SELECT min(9999,1+coalesce(sum(typed),0)/1000) FROM typing_runs WHERE uid=u.id)),CASE WHEN u.login LIKE '@lan/%' THEN CASE WHEN l.accepted=1 THEN p.bio END ELSE u.bio END "
+                "FROM users u LEFT JOIN peer_profiles p ON p.owner=? AND p.peer=u.id LEFT JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id) WHERE u.id<>? AND (u.login NOT LIKE '@lan/%' OR l.sender IS NOT NULL) AND ((?='' AND l.sender IS NOT NULL) OR (?<>'' AND (instr(lower(u.nick),lower(?)) OR (u.login LIKE '@lan/%' AND instr(substr(u.login,6,10),lower(?))) OR CAST(u.id+100000 AS TEXT)=?))) ORDER BY l.accepted,u.id DESC LIMIT 200",{c_iMe,c_iMe,c_iMe,c_iMe,c_strTerm,c_strTerm,c_strTerm,c_strTerm,c_strTerm});
             while (objRows.next())
             {
                 const qint64 c_iId=objRows.value(0).toLongLong();
@@ -609,6 +663,7 @@ class SocialPanel : public QObject
                 return;
             }
             m_objLan.Stop();
+            chatDrafts.clear();
             m_objStore.m_iUser=0;
             m_objStore.m_strNick.clear();
             objPanel.accept();
@@ -619,7 +674,7 @@ class SocialPanel : public QObject
                 searchDelay.start(60);
             }
         };
-        objPanel.exec();
+        objPanel.showUntilClosed();
         m_objLan.m_fnList={};
         Refresh();
     }
@@ -659,8 +714,8 @@ class SocialPanel : public QObject
                 FROM users u JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id)
                 LEFT JOIN seenchat s ON s.reader=? AND s.peer=u.id WHERE l.accepted=1
             )
-            SELECT id,nick,max(sent,received) latest,received>seen,lvl,substr(c.body,1,80)
-            FROM friends LEFT JOIN chat c ON c.seq=max(sent,received) ORDER BY latest DESC,id
+            SELECT id,nick,max(sent,received) latest,received>seen,lvl,coalesce(n.name,substr(c.body,1,80)),n.seq IS NOT NULL
+            FROM friends LEFT JOIN chat c ON c.seq=max(sent,received) LEFT JOIN note_shares n ON n.seq=c.seq ORDER BY latest DESC,id
         )SQL",{c_iMe,c_iMe,c_iMe,c_iMe,c_iMe});
         if (!rows.isActive()) {
             return;
@@ -681,6 +736,7 @@ class SocialPanel : public QObject
                 item->setData(Qt::UserRole+2,rows.value(4));
                 item->setData(Qt::UserRole+3,prefs.m_bAlerts&&rows.value(3).toBool());
                 item->setData(Qt::UserRole+4,n?rows.value(5):QVariant());
+                item->setData(Qt::UserRole+5,n&&rows.value(6).toBool());
             }
         }
         for (int n=0;n<2;++n) {
@@ -701,6 +757,22 @@ class SocialPanel : public QObject
         m_objPoll.start(1800);
     }
 public:
+    bool sendNote(const QString &name,const QByteArray &data,const QString &root={}) {
+        if (!NoteShares::validName(name)||data.isEmpty()||data.size()>NoteBundle::textLimit) {
+            QMessageBox::information(m_pSide,"发送给好友",data.isEmpty()?"当前笔记为空，请先输入内容。":
+                data.size()>NoteBundle::textLimit?"只读笔记暂时支持 2 MiB 以内的正文。":"请先修改文件名再发送。");
+            return false;
+        }
+        if (!m_objStore.m_iUser) {
+            Login();
+        }
+        if (!m_objStore.m_iUser||!SharedNoteUi::choose(m_pSide,colors,m_objStore,m_objLan,name,data,root)) {
+            return false;
+        }
+        Refresh();
+        return true;
+    }
+
     // 恢复本机身份后按保存的偏好启动局域网发现。
     void restoreLogin() {
         if (!m_objStore.m_iUser&&prefs.m_bRemember&&ticket.restore()) {
@@ -754,7 +826,40 @@ public:
                     }
                 }
                 if (dlg) {
-                    if (name=="pages") {
+                    if (name=="friends"||name=="peerCard") {
+                        const auto label=name=="friends"?"编辑资料":"好友资料";
+                        bool opened=false;
+                        for (auto button:dlg->findChildren<QPushButton*>()) {
+                            if (button->text()!=label||!button->isEnabled()) {
+                                continue;
+                            }
+                            QTimer::singleShot(20,dlg,[&] {
+                                for (auto child:dlg->findChildren<QDialog*>()) {
+                                    if (child->isVisible()) {
+                                        opened=child->height()>=150&&child->width()>=400&&dlg->isVisible();
+                                        child->reject();
+                                    }
+                                }
+                            });
+                            button->click();
+                            break;
+                        }
+                        saved=saved&&opened;
+                    }
+                    if (name=="draft"||name=="resume") {
+                        auto input=dlg->findChild<QLineEdit*>("messageInput");
+                        if (!input||QApplication::activeModalWidget()) {
+                            saved=false;
+                        } else if (name=="draft") {
+                            input->setText("未发送的草稿");
+                            const QPoint pos(2,2);
+                            QMouseEvent click(QEvent::MouseButtonPress,pos,m_pSide->mapToGlobal(pos),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                            QApplication::sendEvent(m_pSide,&click);
+                            saved=saved&&!dlg->isVisible();
+                        } else {
+                            saved=saved&&input->text()=="未发送的草稿";
+                        }
+                    } else if (name=="pages") {
                         auto list=dlg->findChild<QListWidget*>("conversation");
                         auto check=[&](int total,int start) {
                             if (!list||list->count()!=total) {
@@ -825,6 +930,12 @@ public:
         inspectPeer(m_pSide,colors,"云舟","本机 ID  100004",{},0,true);
         capture("profile");
         inspectPeer(m_pSide,colors,"青禾","本机账号   ·   ID 100002","这周在读一本关于森林的书。",57,false);
+        capture("peerCard");
+        Chat(2,"青禾");
+        capture("draft");
+        Chat(2,"青禾");
+        capture("resume");
+        Chat(2,"青禾");
         capture("chat");
         Chat(2,"青禾");
         m_objStore.Run("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<125) INSERT INTO chat(sender,target,body,stamp) SELECT 3,1,i,1782522180000 FROM n",{});
@@ -835,11 +946,127 @@ public:
             recent->item(0)->data(Qt::UserRole+3).toBool()) {
             return false;
         }
+        QTemporaryDir pictures;
+        QImage image(900,380,QImage::Format_RGB32);
+        image.fill(colors.m_clrShade);
+        {
+            QPainter canvas(&image);
+            canvas.setPen(colors.m_clrAccent);
+            auto face=canvas.font();
+            face.setPointSize(25);
+            canvas.setFont(face);
+            canvas.drawText(image.rect(),Qt::AlignCenter,"PineNote   ·   图片预览");
+        }
+        if (!pictures.isValid()||!image.save(pictures.filePath("test.png"))) {
+            return false;
+        }
+        const auto sample=QString("# 只读测试\n\n- [ ] 不可修改\n\n![本地图片](test.png)");
+        QTimer::singleShot(40,this,[&] {
+            for (auto widget:QApplication::topLevelWidgets()) {
+                if (widget->objectName()!="shareDialog"||!widget->isVisible()) {
+                    continue;
+                }
+                auto list=widget->findChild<QListWidget*>("shareFriends");
+                auto button=widget->findChild<QPushButton*>("primary");
+                auto modes=widget->findChildren<QRadioButton*>();
+                if (list&&button&&modes.size()==3&&modes.first()->isChecked()&&!modes[1]->isEnabled()&&!modes.last()->isEnabled()&&!button->isEnabled()) {
+                    for (int i=0;i<list->count();++i) {
+                        if (list->item(i)->data(Qt::UserRole).toLongLong()==2) {
+                            list->setCurrentRow(i);
+                            auto images=widget->findChild<QCheckBox*>("includePictures");
+                            auto strip=widget->findChild<QListWidget*>("shareThumbnails");
+                            if (!images||!strip||images->isChecked()||!images->isVisible()) {
+                                saved=false;
+                                break;
+                            }
+                            images->click();
+                            QElapsedTimer wait;
+                            wait.start();
+                            while (!button->isEnabled()&&wait.elapsed()<3000) {
+                                QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                            }
+                            saved=strip->count()==1&&widget->grab().save("review-share.png")&&saved;
+                            button->click();
+                            break;
+                        }
+                    }
+                }
+                if (widget->isVisible()) {
+                    widget->close();
+                }
+                break;
+            }
+        });
+        if (!sendNote("C++编码规范.md",sample.toUtf8(),pictures.path())) {
+            return false;
+        }
+        auto sent=m_objStore.Run("SELECT seq FROM note_shares WHERE sender=1 AND target=2",{});
+        if (!sent.next()) {
+            return false;
+        }
+        const auto sharedSeq=sent.value(0).toLongLong();
+        sent.finish();
         if (!growth.logout()) {
             return false;
         }
         m_objStore.m_iUser=2;
         growth.login();
+        bool checkedReader=false;
+        QTimer::singleShot(40,this,[&] {
+            for (auto widget:QApplication::topLevelWidgets()) {
+                auto chat=dynamic_cast<PineDialog*>(widget);
+                if (!chat||!chat->isVisible()) {
+                    continue;
+                }
+                auto list=chat->findChild<QListWidget*>("conversation");
+                auto last=list&&list->count()?list->item(list->count()-1):nullptr;
+                if (last&&last->data(Qt::UserRole+2).toLongLong()==sharedSeq&&last->data(Qt::UserRole+4).toBool()) {
+                    QTimer::singleShot(40,chat,[&] {
+                        for (auto win:QApplication::topLevelWidgets()) {
+                            auto panel=dynamic_cast<PineDialog*>(win);
+                            if (!panel||panel->objectName()!="noteViewer"||!panel->isVisible()) {
+                                continue;
+                            }
+                            if (auto open=panel->findChild<QPushButton*>("primary")) {
+                                open->click();
+                                if (auto reader=dynamic_cast<Paper*>(panel->findChild<QTextEdit*>("sharedReader"))) {
+                                    QKeyEvent key(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"a");
+                                    QApplication::sendEvent(reader,&key);
+                                    auto embedded=reader->m_pSyntax->Preview("test.png");
+                                    saved=panel->grab().save("review-shared-image.png")&&saved;
+                                    const auto frame=reader->viewport()->grab().toImage();
+                                    int painted=0;
+                                    for (int y=0;y<frame.height();y+=8) {
+                                        for (int x=0;x<frame.width();x+=8) {
+                                            if (frame.pixelColor(x,y)==colors.m_clrShade) {
+                                                ++painted;
+                                            }
+                                        }
+                                    }
+                                    const bool loaded=reader->isVisible()&&painted>300&&reader->m_pSyntax->hasPictures&&embedded&&embedded->size()==image.size()&&
+                                        !reader->m_pSyntax->Preview("other.png");
+                                    checkedReader=loaded&&reader->isReadOnly()&&!reader->m_pSyntax->allowLocalImages&&reader->toPlainText()==sample&&
+                                        reader->textInteractionFlags()==Qt::NoTextInteraction&&reader->contextMenuPolicy()==Qt::NoContextMenu;
+                                }
+                            }
+                            panel->reject();
+                            break;
+                        }
+                    });
+                    auto card=dynamic_cast<NoteCard*>(list->itemWidget(last));
+                    if (card&&card->isVisible()&&last->text()=="C++编码规范.md") {
+                        saved=chat->grab().save("review-note-card.png")&&saved;
+                        card->view->click();
+                    }
+                }
+                chat->reject();
+                break;
+            }
+        });
+        Chat(1,"北辰");
+        if (!checkedReader) {
+            return false;
+        }
         if (growth.xp()!=56000||!growth.logout()) {
             return false;
         }
@@ -849,7 +1076,7 @@ public:
         return saved;
     }
 #endif
-    SocialPanel(Sidebar *_pSide,QPushButton *_pTop,QPushButton *_pBottom,const Theme &theme,QMainWindow *window,Preferences &options):QObject(_pSide),colors(theme),prefs(options),growth(m_objStore,theme,window),m_pSide(_pSide),m_pTop(_pTop),m_pBottom(_pBottom)
+    SocialPanel(Sidebar *_pSide,QPushButton *_pTop,QPushButton *_pBottom,Theme &theme,QMainWindow *window,Preferences &options):QObject(_pSide),colors(theme),prefs(options),growth(m_objStore,theme,window),m_pSide(_pSide),m_pTop(_pTop),m_pBottom(_pBottom)
     {
         if (!_pSide||!_pTop||!_pBottom||_pSide->m_lstContacts.size()!=2)
         {

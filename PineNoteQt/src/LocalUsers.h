@@ -72,6 +72,12 @@ public:
         }
         return objQuery;
     }
+    // 局域网联系人的签名按接收账号隔离，本机账号继续使用自己的资料。
+    QString peerBio(qint64 peer) {
+        auto row=Run("SELECT bio FROM peer_profiles WHERE owner=? AND peer=?",{m_iUser,peer});
+        return row.next()?row.value(0).toString():QString();
+    }
+
     bool saveProfile(const QString &nick,const QString &bio) {
         const auto name=nick.simplified();
         if (!m_iUser || name.isEmpty() || name.size()>20 || bio.size()>100) {

@@ -81,7 +81,7 @@ public:
         copy.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         copy.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         copy.setFixedSize(inner,1400);
-        copy.m_pSyntax->sizes=source.m_pSyntax->sizes;
+        copy.m_pSyntax->sizes=source.unscaledSizes();
         copy.m_pSyntax->faces=source.m_pSyntax->faces;
         copy.m_pSyntax->m_strRoot=source.m_pSyntax->m_strRoot;
         copy.show();

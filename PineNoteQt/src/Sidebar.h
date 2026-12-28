@@ -7,10 +7,44 @@
 class Sidebar : public QWidget
 {
     QStackedWidget *m_pStack=nullptr;
+    QWidget *grip=nullptr;
+    int preferredWidth=Preferences::defaultSidebar;
+    int widthLimit=Preferences::maxSidebar;
+    int startX=0;
+    int startWidth=0;
+    bool dragging=false;
+
+    void layoutSidebar() {
+        const int width=qMin(preferredWidth,widthLimit);
+        const bool open=!m_pStack->isHidden();
+        m_pStack->setFixedWidth(width);
+        grip->setVisible(open);
+        setFixedWidth(m_pGear->parentWidget()->width()+(open?width+grip->width():0));
+    }
+
+    void dragTo(int x) {
+        const int width=qBound(Preferences::minSidebar,startWidth+x-startX,widthLimit);
+        if (width!=m_pStack->width()) {
+            preferredWidth=width;
+            layoutSidebar();
+        }
+    }
+
+    void finishDrag() {
+        dragging=false;
+        if (widthChanged) {
+            widthChanged(preferredWidth);
+        }
+    }
     QList<QToolButton*> m_lstTabs;
     QToolButton *m_pGear=nullptr;
-    QListView *m_pFiles=nullptr;
-    QStringListModel *m_pNames=nullptr;
+    QTreeView *m_pFiles=nullptr;
+    QStandardItemModel *m_pNames=nullptr;
+    QStringList paths;
+    QHash<QString,QStandardItem*> nodes;
+    QSet<QString> expandedFolders;
+    QIcon folderIcon;
+    bool filtering=false;
     QSortFilterProxyModel *m_pFilter=nullptr;
     QLineEdit *m_pSearch=nullptr;
     QLabel *m_pHint=nullptr;
@@ -21,57 +55,91 @@ class Sidebar : public QWidget
     QStringList m_lstIcons;
     QStringList m_lstNames={"笔记大纲","本地文件","好友列表","好友消息"};
 
-    void CountFiles()
-    {
-        m_pFileTitle->setText("本地文件   "+QString::number(m_pFilter->rowCount()));
+    void CountFiles() {
+        const auto query=m_pSearch->text().trimmed();
+        const auto count=query.isEmpty()?paths.size():std::count_if(paths.cbegin(),paths.cend(),[&](const QString &path) {
+            return path.contains(query,Qt::CaseInsensitive);
+        });
+        m_pFileTitle->setText("本地文件   "+QString::number(count));
     }
 
-    // 刷新时文件可能插入到列表前方，用文件名找回选中项和视口首行。
+    QModelIndex locate(const QString &path) const {
+        auto item=nodes.value(path);
+        return item?m_pFilter->mapFromSource(item->index()):QModelIndex();
+    }
+
+    void restoreFolders() {
+        if (filtering) {
+            m_pFiles->expandAll();
+        } else {
+            const QSignalBlocker blocker(m_pFiles);
+            m_pFiles->collapseAll();
+            for (const auto &path:expandedFolders) {
+                m_pFiles->setExpanded(locate(path),true);
+            }
+        }
+        CountFiles();
+    }
+
+    // 显示短文件名，搜索、选中和打开均使用相对路径，避免子目录重名冲突。
     void updateFiles(const QStringList &names) {
-        if (m_pNames->stringList()==names) {
+        if (paths==names) {
             return;
         }
-        const auto selected=m_pFiles->currentIndex().data().toString();
-        const auto top=m_pFiles->indexAt(QPoint(2,0)).data().toString();
-        auto bar=m_pFiles->verticalScrollBar();
-        const int offset=bar->value();
-        m_pNames->setStringList(names);
-        CountFiles();
-
-        auto locate=[&](const QString &name) -> QModelIndex {
-            const int row=name.isEmpty()?-1:int(names.indexOf(name));
-            if (row<0) {
-                return {};
+        const auto selected=m_pFiles->currentIndex().data(Qt::UserRole).toString();
+        const auto top=m_pFiles->indexAt(QPoint(2,0)).data(Qt::UserRole).toString();
+        const int offset=m_pFiles->verticalScrollBar()->value();
+        paths=names;
+        nodes.clear();
+        auto model=new QStandardItemModel(this);
+        auto root=model->invisibleRootItem();
+        auto add=[&](QStandardItem *parent,const QString &path,bool folder) {
+            auto item=new QStandardItem(path.section('/',-1));
+            item->setData(path,Qt::UserRole);
+            item->setToolTip(QDir::toNativeSeparators(path));
+            if (folder) {
+                item->setIcon(folderIcon);
             }
-            return m_pFilter->mapFromSource(m_pNames->index(row));
+            parent->appendRow(item);
+            nodes.insert(path,item);
+            return item;
         };
+        // 先建目录再挂文件，每层都保持目录在前。整棵树建好后只更新一次视图。
+        for (const auto &path:paths) {
+            auto parent=root;
+            for (auto pos=path.indexOf('/');pos>=0;pos=path.indexOf('/',pos+1)) {
+                const auto dir=path.left(pos);
+                auto known=nodes.value(dir);
+                parent=known?known:add(parent,dir,true);
+            }
+        }
+        for (const auto &path:paths) {
+            const auto split=path.lastIndexOf('/');
+            add(split<0?root:nodes.value(path.left(split)),path,false);
+        }
+        auto old=m_pNames;
+        m_pNames=model;
+        m_pFilter->setSourceModel(model);
+        delete old;
+        restoreFolders();
         const auto current=locate(selected);
         if (current.isValid()) {
-            m_pFiles->setCurrentIndex(current);
+            m_pFiles->selectionModel()->setCurrentIndex(current,QItemSelectionModel::ClearAndSelect);
         }
         const auto anchor=locate(top);
         if (anchor.isValid()) {
             m_pFiles->scrollTo(anchor,QAbstractItemView::PositionAtTop);
         } else {
-            bar->setValue(offset);
+            m_pFiles->verticalScrollBar()->setValue(offset);
         }
     }
 
-    // 筛选后的行号与原列表不同，直接用当前条目的文件名定位。
-    void OpenIndex(const QModelIndex &_objIndex)
-    {
-        if (!_objIndex.isValid()||m_strFolder.isEmpty()||!m_fnOpen)
-        {
-            return;
-        }
-        const auto c_strName=_objIndex.data().toString();
-        if (!c_strName.isEmpty())
-        {
-            m_fnOpen(QDir(m_strFolder).absoluteFilePath(c_strName));
+    void OpenIndex(const QModelIndex &index) {
+        if (index.isValid()&&!m_pFilter->hasChildren(index)&&!m_strFolder.isEmpty()&&m_fnOpen) {
+            m_fnOpen(QDir(m_strFolder).absoluteFilePath(index.data(Qt::UserRole).toString()));
         }
     }
-
-    void BuildFiles()
+    void BuildFiles(const Theme &theme)
     {
         auto *pPage=new QWidget(m_pStack);
         auto *pColumn=new QVBoxLayout(pPage);
@@ -84,53 +152,68 @@ class Sidebar : public QWidget
         pColumn->addLayout(pTop);
         m_pSearch=new QLineEdit(pPage);
         m_pSearch->setObjectName("fileSearch");
-        m_pSearch->setPlaceholderText("筛选文件名");
+        m_pSearch->setPlaceholderText("搜索文件或目录");
         m_pSearch->setClearButtonEnabled(true);
         pColumn->addWidget(m_pSearch);
         m_pHint=new QLabel("请先选择笔记目录",pPage);
         pColumn->addWidget(m_pHint);
-        m_pFiles=new QListView(pPage);
+        m_pFiles=new PixelTree<QTreeView>(theme,pPage);
         m_pFiles->setObjectName("fileList");
-        m_pFiles->setUniformItemSizes(true);
+        m_pFiles->setTextElideMode(Qt::ElideMiddle);
+        m_pFiles->setHeaderHidden(true);
+        m_pFiles->setUniformRowHeights(true);
+        m_pFiles->setIndentation(18);
+        m_pFiles->setExpandsOnDoubleClick(false);
+        m_pFiles->setIconSize(QSize(16,16));
         m_pFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_pFiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         // 搜索只过滤已有文件名，切换目录和手动刷新时才访问磁盘。
-        m_pNames=new QStringListModel(this);
+        m_pNames=new QStandardItemModel(this);
         m_pFilter=new QSortFilterProxyModel(this);
+        m_pFilter->setFilterRole(Qt::UserRole);
+        m_pFilter->setRecursiveFilteringEnabled(true);
         m_pFilter->setSourceModel(m_pNames);
         m_pFilter->setFilterCaseSensitivity(Qt::CaseInsensitive);
         m_pFiles->setModel(m_pFilter);
         pColumn->addWidget(m_pFiles,1);
-        auto *pChoose=new QPushButton("选择文件夹",pPage);
+        auto *pChoose=new QPushButton("打开文件夹",pPage);
         pChoose->setObjectName("primary");
         pColumn->addWidget(pChoose);
-        connect(pChoose,&QPushButton::clicked,this,[this]()
-        {
-            const auto c_strDir=QFileDialog::getExistingDirectory(this,"选择笔记目录",m_strFolder);
-            if (!c_strDir.isEmpty())
-            {
-                m_pSearch->clear();
-                Browse(c_strDir);
-                if (m_fnFolder)
-                {
-                    m_fnFolder(c_strDir);
-                }
-            }
-        });
+        connect(pChoose,&QPushButton::clicked,this,&Sidebar::chooseFolder);
         connect(pRefresh,&QPushButton::clicked,this,[this]()
         {
             Browse(m_strFolder);
         });
         connect(m_pSearch,&QLineEdit::textChanged,this,[this](const QString &_strFilter)
         {
+            filtering=!_strFilter.trimmed().isEmpty();
             m_pFilter->setFilterFixedString(_strFilter.trimmed());
-            CountFiles();
+            restoreFolders();
         });
         connect(m_pSearch,&QLineEdit::returnPressed,this,[this]()
         {
-            OpenIndex(m_pFilter->index(0,0));
+            auto first=m_pFilter->index(0,0);
+            while (first.isValid()&&m_pFilter->hasChildren(first)) {
+                first=m_pFilter->index(0,0,first);
+            }
+            OpenIndex(first);
         });
-        connect(m_pFiles,&QListView::activated,this,&Sidebar::OpenIndex);
+        connect(m_pFiles,&QTreeView::clicked,this,[this](const QModelIndex &index) {
+            if (m_pFilter->hasChildren(index)) {
+                m_pFiles->setExpanded(index,!m_pFiles->isExpanded(index));
+            }
+        });
+        connect(m_pFiles,&QTreeView::expanded,this,[this](const QModelIndex &index) {
+            if (!filtering) {
+                expandedFolders.insert(index.data(Qt::UserRole).toString());
+            }
+        });
+        connect(m_pFiles,&QTreeView::collapsed,this,[this](const QModelIndex &index) {
+            if (!filtering) {
+                expandedFolders.remove(index.data(Qt::UserRole).toString());
+            }
+        });
+        connect(m_pFiles,&QTreeView::activated,this,&Sidebar::OpenIndex);
         m_pStack->addWidget(pPage);
     }
 
@@ -147,8 +230,19 @@ public:
     QList<QLabel*> m_lstTitles;
     QList<QPushButton*> m_lstOpen;
     QList<QListWidget*> m_lstContacts;
-    // 四个页面共用固定宽度，切换面板时正文不重新换行。
-    Sidebar(QWidget *_pOutline,QWidget *_pParent):QWidget(_pParent)
+    std::function<void(int)> widthChanged;
+
+    void setPreferredWidth(int width) {
+        preferredWidth=qBound(Preferences::minSidebar,width,Preferences::maxSidebar);
+        layoutSidebar();
+    }
+
+    // 缩小窗口只临时限制侧栏宽度，重新放大时恢复拖拽值。
+    void fitWindow(int available) {
+        widthLimit=qBound(Preferences::minSidebar,available-m_pGear->parentWidget()->width()-grip->width()-280,Preferences::maxSidebar);
+        layoutSidebar();
+    }
+    Sidebar(QWidget *_pOutline,QWidget *_pParent,const Theme &theme):QWidget(_pParent)
     {
         auto *pLayout=new QHBoxLayout(this);
         pLayout->setContentsMargins(0,0,0,0);
@@ -202,9 +296,8 @@ public:
         m_pStack=new QStackedWidget(this);
         m_pStack->setObjectName("sidePages");
         // 只固定内容页的宽度，收起时保留导航栏。
-        m_pStack->setFixedWidth(221);
         m_pStack->addWidget(_pOutline);
-        BuildFiles();
+        BuildFiles(theme);
         for (int n=2;n<4;++n)
         {
             auto *pPage=new QWidget(m_pStack);
@@ -224,7 +317,15 @@ public:
             m_pStack->addWidget(pPage);
         }
         pLayout->addWidget(m_pStack);
-        setFixedWidth(pStrip->width()+m_pStack->width());
+        grip=new QWidget(this);
+        grip->setObjectName("sideGrip");
+        grip->setToolTip("拖动调整侧栏宽度，双击恢复默认");
+        grip->setFixedWidth(5);
+        grip->setCursor(Qt::SizeHorCursor);
+        grip->setAttribute(Qt::WA_Hover);
+        grip->installEventFilter(this);
+        pLayout->addWidget(grip);
+        layoutSidebar();
         m_lstTabs.first()->setChecked(true);
         m_lstIcons=ReadText(":/navigation.txt").split('\n',Qt::SkipEmptyParts);
     }
@@ -235,7 +336,65 @@ public:
         {
             m_lstTabs[n]->setIcon(QIcon(Sprite(m_lstIcons.value(n).trimmed(),_objTheme.m_clrInk,_objTheme.m_clrAccent)));
         }
+        folderIcon=QIcon(new PixelIcon(m_lstIcons.value(1).trimmed(),_objTheme.m_clrAccent,_objTheme.m_clrMuted));
+        for (auto item:nodes) {
+            if (item->hasChildren()) {
+                item->setIcon(folderIcon);
+            }
+        }
         m_pGear->setIcon(QIcon(Sprite(m_lstIcons.value(5).trimmed(),_objTheme.m_clrInk,_objTheme.m_clrAccent)));
+    }
+
+    void chooseFolder() {
+        openFolder(QFileDialog::getExistingDirectory(this,"打开文件夹",m_strFolder));
+    }
+
+    void openFolder(const QString &folder) {
+        if (folder.isEmpty()) {
+            return;
+        }
+        m_pSearch->clear();
+        if (m_fnFolder) {
+            m_fnFolder(folder);
+        }
+        Browse(folder);
+        // 重新选目录时保持文件页展开，避免触发同页点击收起。
+        if (m_pStack->isHidden()||m_pStack->currentIndex()!=1) {
+            Navigate(1);
+        }
+    }
+
+    bool eventFilter(QObject *target,QEvent *event) override {
+        if (target==grip) {
+            const auto type=event->type();
+            if (type==QEvent::MouseButtonPress||type==QEvent::MouseButtonDblClick||
+                type==QEvent::MouseMove||type==QEvent::MouseButtonRelease) {
+                auto mouse=static_cast<QMouseEvent*>(event);
+                const int x=qRound(mouse->globalPosition().x());
+                if (type==QEvent::MouseButtonDblClick&&mouse->button()==Qt::LeftButton) {
+                    setPreferredWidth(Preferences::defaultSidebar);
+                    finishDrag();
+                    return true;
+                }
+                if (type==QEvent::MouseButtonPress&&mouse->button()==Qt::LeftButton) {
+                    dragging=true;
+                    startX=x;
+                    startWidth=m_pStack->width();
+                    return true;
+                }
+                if (dragging&&type==QEvent::MouseMove&&(mouse->buttons()&Qt::LeftButton)) {
+                    dragTo(x);
+                    return true;
+                }
+                if (dragging&&type==QEvent::MouseButtonRelease&&mouse->button()==Qt::LeftButton) {
+                    dragTo(x);
+                    finishDrag();
+                    return true;
+                }
+            }
+            return false;
+        }
+        return QWidget::eventFilter(target,event);
     }
 
     void togglePanel() {
@@ -255,8 +414,8 @@ public:
         }
         const bool c_bOpen=m_pStack->isHidden()||_nPage!=m_pStack->currentIndex();
         m_pStack->setCurrentIndex(_nPage);
-        setFixedWidth(m_pGear->parentWidget()->width()+(c_bOpen?m_pStack->width():0));
         m_pStack->setVisible(c_bOpen);
+        layoutSidebar();
         for (int n=0;n<m_lstTabs.size();++n)
         {
             m_lstTabs[n]->setChecked(c_bOpen&&_nPage==n);
@@ -274,6 +433,7 @@ public:
         }
         if (m_strFolder!=folder) {
             activeScan=nullptr;
+            expandedFolders.clear();
             m_strFolder=folder;
             updateFiles({});
             m_pHint->setToolTip(QDir::toNativeSeparators(folder));
@@ -301,7 +461,19 @@ public:
         pWatcher->setFuture(QtConcurrent::run([folder]() {
             QDir objDir(folder);
             const QStringList c_lstTypes={"*.md","*.markdown","*.txt"};
-            return qMakePair(objDir.exists()&&objDir.isReadable(),objDir.entryList(c_lstTypes,QDir::Files|QDir::Readable,QDir::Name|QDir::IgnoreCase));
+            QStringList names;
+            if (!objDir.exists()||!objDir.isReadable()) {
+                return qMakePair(false,names);
+            }
+            // 相对路径同时用于搜索和打开同名笔记，不跟随目录链接。
+            using Flag=QDirListing::IteratorFlag;
+            for (const auto &entry:QDirListing(objDir.absolutePath(),c_lstTypes,Flag::Recursive|Flag::FilesOnly)) {
+                if (entry.isReadable()) {
+                    names.append(objDir.relativeFilePath(entry.filePath()));
+                }
+            }
+            names.sort(Qt::CaseInsensitive);
+            return qMakePair(true,names);
         }));
     }
 };

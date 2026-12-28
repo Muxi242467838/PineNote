@@ -278,7 +278,7 @@ class Window : public QMainWindow
             action->setShortcut(QKeySequence::fromString(m_objPrefs.m_lstKeys[i],QKeySequence::PortableText));
             action->setAutoRepeat(false);
             const auto key=action->shortcut().toString(QKeySequence::NativeText);
-            auto tip=item.name;
+            auto tip=item.name=="打开"?QStringLiteral("打开文件"):item.name;
             if (!key.isEmpty()) {
                 tip+="   "+key;
             }
@@ -347,22 +347,46 @@ class Window : public QMainWindow
         command("快捷键",nullptr,[this] { Settings(true); });
     }
 
-    // 先提交正在编辑的内容，取消设置时保留原有偏好。
-    void Settings(bool keyboard=false)
-    {
+    QPointer<OptionsDialog> settingsDialog;
+
+    void Settings(bool keyboard=false) {
         m_pPaper->commitPendingInput();
-        const auto previous=m_objPrefs;
-        {
-            OptionsDialog dialog(m_objPrefs,m_objTheme,this);
-            if (keyboard) {
-                dialog.showShortcuts();
-            }
-            if (dialog.exec()!=QDialog::Accepted) {
-                return;
-            }
-            m_objPrefs=dialog.Result();
+        if (!settingsDialog) {
+            auto dialog=new OptionsDialog(m_objPrefs,m_objTheme,this);
+            settingsDialog=dialog;
+            // 草稿收起期间可能切换目录或登录账号，保存时保留主窗口的最新状态。
+            dialog->beforeSave=[this,initial=m_objPrefs](Preferences &pending) {
+                pending.m_strFolder=m_objPrefs.m_strFolder;
+                pending.sidebarWidth=m_objPrefs.sidebarWidth;
+                if (pending.m_bRemember==initial.m_bRemember) {
+                    pending.m_bRemember=m_objPrefs.m_bRemember;
+                }
+                if (pending.m_bPresence==initial.m_bPresence) {
+                    pending.m_bPresence=m_objPrefs.m_bPresence;
+                }
+                if (pending.m_nTheme==initial.m_nTheme) {
+                    pending.m_nTheme=m_objPrefs.m_nTheme;
+                }
+            };
+            connect(dialog,&QDialog::finished,this,[this,dialog](int result) {
+                settingsDialog=nullptr;
+                dialog->deleteLater();
+                if (result==QDialog::Accepted) {
+                    applySettings(dialog->Result());
+                }
+            });
         }
-        // 先销毁设置窗口，避免全局换肤再为刚才的预览和键位控件排版。
+        if (keyboard) {
+            settingsDialog->showShortcuts();
+        }
+        settingsDialog->show();
+        settingsDialog->raise();
+        settingsDialog->activateWindow();
+    }
+
+    void applySettings(const Preferences &saved) {
+        const auto previous=m_objPrefs;
+        m_objPrefs=saved;
         if (previous.m_bRemember!=m_objPrefs.m_bRemember||previous.m_bPresence!=m_objPrefs.m_bPresence||
             previous.m_bAlerts!=m_objPrefs.m_bAlerts) {
             social->settingsChanged(previous);
@@ -390,7 +414,7 @@ class Window : public QMainWindow
                 if (marginChanged) {
                     m_pArea->SetMargin(m_objPrefs.m_nMargin);
                 }
-                m_pPaper->m_pSyntax->sizes=m_objPrefs.sizes;
+                m_pPaper->applySizes(m_objPrefs.sizes);
                 m_pPaper->m_pSyntax->faces=m_objPrefs.faces;
                 if (themeChanged) {
                     ApplyTheme(m_objPrefs.m_nTheme);
@@ -442,7 +466,7 @@ class Window : public QMainWindow
 
     void ApplyTheme(int _nIndex)
     {
-        m_pPaper->m_pSyntax->sizes=m_objPrefs.sizes;
+        m_pPaper->applySizes(m_objPrefs.sizes);
         m_pPaper->m_pSyntax->faces=m_objPrefs.faces;
         m_objTheme.Apply(_nIndex);
         m_pSidebar->Recolor(m_objTheme);
@@ -551,7 +575,7 @@ class Window : public QMainWindow
         m_bufDisk=note.bytes;
         m_bBom=note.bytes.startsWith("\xef\xbb\xbf");
         m_bCrLf=_strPath.isEmpty()||note.crlf;
-        m_pPaper->m_pSyntax->m_strRoot=QFileInfo(_strPath).absolutePath();
+        m_pPaper->m_pSyntax->m_strRoot=_strPath.isEmpty()?QString():QFileInfo(_strPath).absolutePath();
         m_pPaper->m_pSyntax->m_objImages.clear();
         m_bAutomatic=note.large;
         m_bPlain=m_objPrefs.m_bFast&&m_bAutomatic;
@@ -645,6 +669,15 @@ class Window : public QMainWindow
     }
 
 public:
+    void openPath(const QString &path) {
+        const QFileInfo info(path);
+        if (info.isDir()) {
+            m_pSidebar->openFolder(info.absoluteFilePath());
+        } else {
+            Open(info.absoluteFilePath());
+        }
+    }
+
     bool isOpening() const {
         return opening!=nullptr;
     }
@@ -720,18 +753,26 @@ public:
         watcher->setFuture(QtConcurrent::run(readNote,fullPath));
     }
 
+    void resizeEvent(QResizeEvent *event) override {
+        if (m_pSidebar) {
+            m_pSidebar->fitWindow(event->size().width());
+        }
+        QMainWindow::resizeEvent(event);
+    }
+
     ~Window() override {
         cancelOpen();
     }
     Window()
     {
         setWindowFlag(Qt::FramelessWindowHint);
+        new WindowOutline(this,10);
         resize(1120,800);
         setMinimumSize(600,400);
         setWindowIcon(QIcon(":/PineNote.ico"));
         setMenuWidget(new TitleStrip(this));
         m_pPaper=new Paper(m_objTheme,this);
-        m_pOutline=new OutlineTree(m_objTheme,this);
+        m_pOutline=new PixelTree<QTreeWidget>(m_objTheme,this);
         m_pOutline->setHeaderHidden(true);
         m_pOutline->setTextElideMode(Qt::ElideRight);
         auto *pRoot=new QWidget(this);
@@ -741,7 +782,6 @@ public:
         pLayout->setSpacing(0);
         auto *pSide=new QWidget(pRoot);
         pSide->setObjectName("panel");
-        pSide->setFixedWidth(221);
         auto *pColumn=new QVBoxLayout(pSide);
         m_pCaption=new QLabel(pSide);
         m_pCaption->setObjectName("heading");
@@ -750,7 +790,17 @@ public:
         pColumn->setSpacing(0);
         pColumn->addWidget(m_pCaption);
         pColumn->addWidget(m_pOutline);
-        m_pSidebar=new Sidebar(pSide,pRoot);
+        m_pSidebar=new Sidebar(pSide,pRoot,m_objTheme);
+        m_pSidebar->setPreferredWidth(m_objPrefs.sidebarWidth);
+        m_pSidebar->fitWindow(width());
+        m_pSidebar->widthChanged=[this](int width) {
+            if (m_objPrefs.sidebarWidth!=width) {
+                m_objPrefs.sidebarWidth=width;
+                if (!m_objPrefs.Save()) {
+                    statusBar()->showMessage("无法保存侧栏宽度",3000);
+                }
+            }
+        };
         m_pSidebar->m_fnOpen=[this](const QString &_strFile)
         {
             Open(_strFile);
@@ -824,6 +874,9 @@ public:
             cancelOpen();
             Open(QFileDialog::getOpenFileName(this,"打开笔记",{},"笔记 (*.md *.markdown *.txt);;所有文件 (*)"));
         });
+        Action("打开文件夹",{},[this] {
+            m_pSidebar->chooseFolder();
+        });
         Action("保存",QKeySequence::Save,[this]()
         {
             Save(false);
@@ -831,6 +884,21 @@ public:
         Action("另存为",QKeySequence("Ctrl+Shift+S"),[this]()
         {
             Save(true);
+        });
+        Action("发送给好友",{},[this] {
+            if (isOpening()) {
+                statusBar()->showMessage("请等待笔记打开后再发送",3000);
+                return;
+            }
+            m_pPaper->commitPendingInput();
+            const auto name=m_strFile.isEmpty()?QStringLiteral("未命名.md"):QFileInfo(m_strFile).fileName();
+            if (m_pPaper->document()->characterCount()>NoteBundle::textLimit+1) {
+                statusBar()->showMessage("只读笔记暂时支持 2 MiB 以内的正文",5000);
+                return;
+            }
+            if (social->sendNote(name,m_pPaper->toPlainText().toUtf8(),m_pPaper->m_pSyntax->m_strRoot)) {
+                statusBar()->showMessage("已创建只读邀请，请在好友消息中查看送达状态",4500);
+            }
         });
         for (const auto &strName:{QString("导出长图"),QString("导出 PDF / DOCX")})
         {

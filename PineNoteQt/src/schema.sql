@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS tickets(sid TEXT PRIMARY KEY,id INTEGER,expires INTEG
  CREATE INDEX IF NOT EXISTS conversation ON chat(sender,target,seq);
 --SPLIT
 
+CREATE TABLE IF NOT EXISTS note_shares(
+ seq INTEGER PRIMARY KEY REFERENCES chat(seq) ON DELETE CASCADE,
+ sender INTEGER NOT NULL,target INTEGER NOT NULL,token TEXT NOT NULL,
+ name TEXT NOT NULL,bytes INTEGER NOT NULL,hash BLOB NOT NULL,content BLOB,bond TEXT NOT NULL,
+ UNIQUE(sender,target,token));
+--SPLIT
+
 CREATE TABLE IF NOT EXISTS seenchat(reader INTEGER,peer INTEGER,lastseq INTEGER,PRIMARY KEY(reader,peer));
 --SPLIT
 
@@ -40,6 +47,11 @@ CREATE TABLE IF NOT EXISTS lan_events(owner INTEGER,peer INTEGER,token TEXT,stat
 --SPLIT
 
 CREATE INDEX IF NOT EXISTS lan_pending ON lan_events(owner,status,peer) WHERE status<>'seen';
+--SPLIT
+
+CREATE TABLE IF NOT EXISTS peer_profiles(
+ owner INTEGER REFERENCES users(id), peer INTEGER REFERENCES users(id), bio TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(owner,peer));
 --SPLIT
 
 CREATE TABLE IF NOT EXISTS peer_levels(peer INTEGER PRIMARY KEY REFERENCES users(id),level INTEGER NOT NULL CHECK(level BETWEEN 1 AND 9999));

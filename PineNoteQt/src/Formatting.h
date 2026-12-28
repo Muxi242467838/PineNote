@@ -1,52 +1,9 @@
 // Copyright (c) 2026 zaxen
-// 格式开关与大纲像素箭头。
+// 编辑器格式开关。
 #ifndef _PINENOTE_FORMATTING_H_
 #define _PINENOTE_FORMATTING_H_
 #include "InlineMarkup.h"
 #include "CodeFence.h"
-
-class OutlineTree : public QTreeWidget
-{
-    const Theme &m_objTheme;
-public:
-    OutlineTree(const Theme &_objTheme,QWidget *_pParent):QTreeWidget(_pParent),m_objTheme(_objTheme)
-    {
-        setRootIsDecorated(true);
-        setIndentation(22);
-    }
-
-    // 保留树控件的折叠操作，只替换分支箭头的绘制。
-    void drawBranches(QPainter *_pPainter,const QRect &_rcArea,const QModelIndex &_objIndex) const override
-    {
-        if (!_pPainter||!_objIndex.isValid()||_rcArea.isEmpty())
-        {
-            return;
-        }
-        _pPainter->fillRect(_rcArea,m_objTheme.m_clrPanel);
-        const bool c_bParent=model()->hasChildren(_objIndex);
-        const bool c_bRight=c_bParent&&!isExpanded(_objIndex);
-        QColor clrInk=currentIndex()==_objIndex?m_objTheme.m_clrAccent:m_objTheme.m_clrMuted;
-        const int c_nX=_rcArea.right()-indentation()/2;
-        const int c_nY=_rcArea.center().y();
-        if (!c_bParent) {
-            _pPainter->fillRect(c_nX-2,c_nY-2,4,4,clrInk);
-            return;
-        }
-        for (int n=0;n<4;++n)
-        {
-            const int c_nSpan=(7-2*n)*2;
-            const int c_nOffset=(n-2)*2;
-            if (c_bRight)
-            {
-                _pPainter->fillRect(c_nX+c_nOffset,c_nY-c_nSpan/2,2,c_nSpan,clrInk);
-            }
-            else
-            {
-                _pPainter->fillRect(c_nX-c_nSpan/2,c_nY+c_nOffset,c_nSpan,2,clrInk);
-            }
-        }
-    }
-};
 
 inline void formatRows(QTextEdit &edit,const QString &mark,int headingStep=0) {
     if (edit.isReadOnly()) {

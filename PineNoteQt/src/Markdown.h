@@ -3,6 +3,7 @@
 #ifndef _PINENOTE_MARKDOWN_H_
 #define _PINENOTE_MARKDOWN_H_
 #include "DisplaySpacing.h"
+#include "NoteImage.h"
 #include "EditorFonts.h"
 #include "CodeFence.h"
 #include "InlineMarkup.h"
@@ -56,9 +57,12 @@ public:
     }
     bool m_bPlain=false;
     bool m_bLiteral=false;
+    bool allowLocalImages=true;
     QString m_strRoot;
-    // 缩略图按 KiB 计费，最多缓存 32 MiB。
-    QCache<QString,QImage> m_objImages{32768};
+    // 只读预览仅允许访问邀请携带的图片，不能回退到本地路径。
+    QHash<QString,QImage> sharedImages;
+    // 原图按实际占用计费，允许缓存一张四千万像素的 32 位图片。
+    QCache<QString,QImage> m_objImages{163840};
     Markdown(QTextDocument *_pDoc,Theme &_objTheme):QSyntaxHighlighter(_pDoc),m_objTheme(_objTheme)
     {
     }
@@ -70,6 +74,7 @@ public:
         int checkPosition;
         int bullet=0;
         QString imagePath;
+        QSize imageSize;
         explicit Decoration(Kind type,int position=-1,QString path={}):
             kind(type),checkPosition(position),imagePath(std::move(path)) {}
     };
@@ -122,31 +127,36 @@ public:
     }
 
     // 只预览本地图片。解码前先检查尺寸，按显示上限读取缩略图。
+    QSize previewArea{600,480};
+    int zoomPercent=100;
+    bool hasPictures=false;
+    static constexpr int imageGap=6;
+
+    QSize pictureSize(QSize original) const {
+        const auto available=previewArea.boundedTo(original*(zoomPercent/100.0)).expandedTo(QSize(1,1));
+        return original.scaled(available,Qt::KeepAspectRatio).expandedTo(QSize(1,1));
+    }
+
+    void reservePicture(const QTextBlock &block,QSize original) {
+        setBlockSpacing(document(),block,false,0,sizes[8],pictureSize(original).height()+2*imageGap);
+    }
+
     QImage *Preview(const QString &_strLink)
     {
-        QString strPath=QUrl::fromPercentEncoding(_strLink.toUtf8());
-        if (strPath.startsWith("//")||strPath.startsWith("\\")||strPath.contains("://"))
-        {
+        // 好友发来的 Markdown 不能读取接收方电脑上的文件。
+        if (!allowLocalImages) {
+            auto image=sharedImages.find(_strLink);
+            return image==sharedImages.end()?nullptr:&image.value();
+        }
+        const auto strPath=NoteImage::path(_strLink,m_strRoot);
+        if (strPath.isEmpty()) {
             return nullptr;
         }
-        strPath=QDir(m_strRoot).absoluteFilePath(strPath);
-        if (m_objImages.contains(strPath))
-        {
-            return m_objImages.object(strPath);
+        if (auto cached=m_objImages.object(strPath)) {
+            return cached;
         }
-        QImageReader objReader(strPath);
-        const auto c_szImage=objReader.size();
-        if (!c_szImage.isValid()||qint64(c_szImage.width())*c_szImage.height()>40000000)
-        {
-            return nullptr;
-        }
-        if (c_szImage.height()>380||c_szImage.width()>1200)
-        {
-            objReader.setScaledSize(c_szImage.scaled(1200,380,Qt::KeepAspectRatio));
-        }
-        QImage objImage=objReader.read();
-        if (objImage.isNull())
-        {
+        auto objImage=NoteImage::read(strPath);
+        if (objImage.isNull()) {
             return nullptr;
         }
         m_objImages.insert(strPath,new QImage(objImage),int(objImage.sizeInBytes()/1024)+1);
@@ -234,7 +244,7 @@ public:
         }
         if (m_bPlain)
         {
-            setBlockSpacing(document(),currentBlock());
+            setBlockSpacing(document(),currentBlock(),false,0,sizes[8]);
             setCurrentBlockState(-1);
             return;
         }
@@ -261,7 +271,7 @@ public:
             }
         }
         // 新行会继承上一个段落的格式，离开清单和围栏时也要清理旧缩进。
-        setBlockSpacing(document(),currentBlock(),!m_bLiteral&&opening>0,hanging);
+        setBlockSpacing(document(),currentBlock(),!m_bLiteral&&opening>0,hanging,sizes[8]);
         if (nFence>0)
         {
             if (CodeFence::closing(c_strTrim,nFence))
@@ -351,11 +361,11 @@ public:
                 if (pImage!=nullptr)
                 {
                     Hide(0,_strLine.size());
-                    setCurrentBlockUserData(new Decoration(Decoration::Picture,-1,objPic.captured(1)));
-                    QTextCharFormat objHeight;
-                    objHeight.setFontPointSize((pImage->height()+16)*0.75);
-                    objHeight.setForeground(Qt::transparent);
-                    setFormat(0,1,objHeight);
+                    auto mark=new Decoration(Decoration::Picture,-1,objPic.captured(1));
+                    mark->imageSize=pImage->size();
+                    setCurrentBlockUserData(mark);
+                    hasPictures=true;
+                    reservePicture(currentBlock(),mark->imageSize);
                     return;
                 }
             }

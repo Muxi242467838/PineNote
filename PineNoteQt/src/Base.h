@@ -10,6 +10,58 @@
 #include <sodium.h>
 #include <functional>
 
+// 在所有子控件上方闭合边线，鼠标事件仍交给标题栏和缩放手柄。
+class WindowOutline final : public QWidget {
+    int radius;
+    QRegion border;
+    bool applying=false;
+public:
+    WindowOutline(QWidget *host,int curve):QWidget(host),radius(curve) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setStyleSheet("background:transparent;border:0;");
+        host->installEventFilter(this);
+    }
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override {
+        auto host=parentWidget();
+        const auto type=event->type();
+        if (!applying&&host&&watched==host&&(type==QEvent::Show||type==QEvent::Resize||
+            type==QEvent::WindowStateChange||type==QEvent::DevicePixelRatioChange)&&
+            host->internalWinId()&&!host->isMinimized()) {
+            QScopedValueRollback<bool> guard(applying,true);
+            const auto scale=host->devicePixelRatioF();
+            const bool square=host->isMaximized()||host->isFullScreen();
+            border=DesktopPlatform::clipWindow(host->internalWinId(),square?0:qRound(radius*scale),qMax(1,qRound(scale)));
+            setGeometry(host->rect());
+            // 中心区域完全避开编辑器，输入和滚动时无需重绘描边层。
+            const int edge=radius+2;
+            setMask(QRegion(rect())-rect().adjusted(edge,edge,-edge,-edge));
+            raise();
+            update();
+        }
+        return false;
+    }
+    void paintEvent(QPaintEvent *) override {
+        if (!border.isEmpty()) {
+            QPainter painter(this);
+            const auto scale=devicePixelRatioF();
+            painter.scale(1/scale,1/scale);
+            painter.setClipRegion(border);
+            auto ink=parentWidget()->palette().color(QPalette::WindowText);
+            ink.setAlpha(85);
+            painter.fillRect(border.boundingRect(),ink);
+        }
+    }
+};
+
+// 统一轮廓抗锯齿，保留控件或文档指定的字体、字号和字重。
+inline QFont smoothFont(QFont face) {
+    face.setHintingPreference(QFont::PreferNoHinting);
+    face.setStyleStrategy(QFont::StyleStrategy(face.styleStrategy()|QFont::PreferOutline|QFont::PreferAntialias));
+    return face;
+}
+
 // 自动切换源码模式和正文绘制缓存共用长文判断的两个阈值。
 inline constexpr int largeNoteCharacters=60000;
 inline constexpr int largeNoteLines=1200;
@@ -93,12 +145,14 @@ public:
         const QString c_strSheet=QString::fromUtf8(R"CSS(
             QWidget { background:%1; color:%3; font: 10.5pt "%8"; }
             QMainWindow, QDialog, QMessageBox {background:%1;}
-            QWidget#panel, QWidget#panel QLabel, QStackedWidget#sidePages, QStackedWidget#sidePages > QWidget,QStackedWidget#sidePages QLabel, QListView, QTreeWidget, QListWidget, QTabBar::tab, QToolButton, QPushButton {background:%2;}
-            QTreeWidget,QListView,QListWidget,QTextEdit,QTextBrowser,QScrollArea {border:0; outline:none;}
-            QListView::item,QTreeWidget::item,QListWidget::item {padding:7px 4px; border-radius:7px; min-height:19px;}
-            QListView::item:selected,QTreeWidget::item:selected,QListWidget::item:selected,QToolButton:checked {background:%6; color:%5; font-weight:bold;}
+            QWidget#panel, QWidget#panel QLabel, QStackedWidget#sidePages, QStackedWidget#sidePages > QWidget,QStackedWidget#sidePages QLabel, QListView, QTreeView, QTreeWidget, QListWidget, QTabBar::tab, QToolButton, QPushButton {background:%2;}
+            QWidget#sideGrip {background:%2;border-right:1px solid %6;}
+            QWidget#sideGrip:hover {background:%4;border:0;}
+            QTreeView,QTreeWidget,QListView,QListWidget,QTextEdit,QTextBrowser,QScrollArea {border:0; outline:none;}
+            QTreeView::item,QListView::item,QTreeWidget::item,QListWidget::item {padding:7px 4px; border-radius:7px; min-height:19px;}
+            QTreeView::item:selected,QListView::item:selected,QTreeWidget::item:selected,QListWidget::item:selected,QToolButton:checked {background:%6; color:%5; font-weight:bold;}
             QPushButton,QToolButton,QTabBar::tab {border:0; padding:6px 10px; border-radius:8px; margin:2px;}
-            QPushButton:hover,QToolButton:hover,QListView::item:hover,QTreeWidget::item:hover,QListWidget::item:hover {background:%6;color:%5;}
+            QPushButton:hover,QToolButton:hover,QTreeView::item:hover,QListView::item:hover,QTreeWidget::item:hover,QListWidget::item:hover {background:%6;color:%5;}
             QPushButton#primary,QTabBar::tab:selected {background:%5;color:%1;}
             QLineEdit,QSpinBox,QComboBox,QKeySequenceEdit {border:1px solid %4; border-radius:6px; padding:5px; background:%1;}
             QLineEdit:focus {border-color:%5;}
@@ -106,8 +160,9 @@ public:
             QScrollBar:vertical {width:12px;background:%2;}
             QScrollBar::handle:vertical {background:%4;min-height:25px;border-radius:3px;}
             QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
+            QLabel#zoomHint {background:%5;color:%1;border-radius:8px;font-weight:bold;padding:6px 12px;}
             QLabel#heading {font-weight:bold;color:%5;}
-            QFrame#settingsShell {background:%1;border:1px solid %4;border-radius:10px;}
+            QFrame#settingsShell {background:%1;border:0;}
             QWidget#titleBar, QWidget#titleBar QLabel {background:%2;}
             QWidget#titleBar QToolButton {padding:0; margin:0; font-size:15pt;}
             QWidget#titleBar QToolButton:hover {background:%5; color:%1;}
@@ -128,7 +183,7 @@ public:
             QStatusBar::item {border:0;}
             QStatusBar QLabel {background:%2;padding:5px;}
             QWidget#titleStrip,QWidget#titleStrip QLabel {background:%2;}
-            QWidget#titleStrip QLabel#brand {font-weight:700;color:%5;font-size:11pt;}
+            QWidget#titleStrip QLabel#brand {font-weight:bold;color:%5;font-size:11pt;}
             QWidget#titleStrip QToolButton {background:transparent;padding:0;margin:0;border-radius:6px;font:14pt "%9";}
             QWidget#titleStrip QToolButton:hover {background:%7;}
             QWidget#titleStrip QToolButton#closeWindow:hover {background:#c44747;color:white;}
@@ -149,8 +204,8 @@ public:
             QScrollBar::handle:vertical {background:%4;min-height:36px;border-radius:4px;}
             QScrollBar::handle:vertical:hover {background:%5;}
             QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
-            QFrame#settingsShell {background:%1;border:1px solid %6;border-radius:12px;}
-            QFrame#settingsShell QWidget#titleBar,QFrame#settingsShell QWidget#titleBar QLabel {background:%1;font-weight:600;color:%5;}
+            QFrame#settingsShell {background:%1;border:0;}
+            QFrame#settingsShell QWidget#titleBar,QFrame#settingsShell QWidget#titleBar QLabel {background:%1;font-weight:bold;color:%5;}
             QListWidget#settingsNav {padding:10px 5px;border-radius:9px;background:%2;}
             QListWidget#settingsNav::item {padding:6px 10px;border-radius:8px;}
             QListWidget#settingsNav::item:selected {background:%7;color:%5;font-weight:bold;}
@@ -174,7 +229,7 @@ public:
             QFrame#settingsShell QPushButton#legacyOptions {font-size:10pt;text-align:left;color:%5;padding:6px 14px;}
             QFrame#settingsShell QLineEdit:focus {border-color:%5;}
             QFrame#settingsShell QLabel#settingsHint {font-size:9.5pt;color:%5;}
-            QFrame#settingsShell QLabel#fieldLabel {font-weight:600;color:%3;}
+            QFrame#settingsShell QLabel#fieldLabel,QPushButton#prefToggle {font-size:11.5pt;font-weight:bold;color:%3;}
             QFrame#settingsShell QLabel#settingsMessage {font-size:9.5pt;color:%5;}
             QFrame#settingsShell QScrollArea#settingsScroll {border:0;background:%1;}
             QFrame#settingsShell QComboBox {min-height:20px;padding:6px 22px 6px 9px;}
@@ -186,7 +241,7 @@ public:
             QFrame#settingsShell QWidget#stepControl QSpinBox:focus {background:%1;border-color:%5;}
             QFrame#settingsShell QWidget#stepControl QSpinBox QLineEdit {background:transparent;padding:0;margin:0;border:0;}
             QFrame#settingsShell QFrame#previewSheet {background:%1;border:1px solid %6;border-radius:9px;}
-            QWidget#previewTitle,QWidget#previewTitle QLabel {background:%2;color:%5;font-weight:600;border-top-left-radius:8px;border-top-right-radius:8px;}
+            QWidget#previewTitle,QWidget#previewTitle QLabel {background:%2;color:%5;font-weight:bold;border-top-left-radius:8px;border-top-right-radius:8px;}
             QFrame#settingsShell QPushButton#resetTypography {color:%5;padding:3px 12px;min-height:22px;font-size:10pt;}
             QFrame#settingsShell QPushButton#primary {background:%5;color:%1;border-radius:7px;font-weight:bold;padding:6px 22px;}
             QFrame#settingsShell QPushButton#primary:hover {background:%3;}
@@ -196,14 +251,19 @@ public:
             QLabel#sampleFocus {font-size:9.5pt;}
             QToolButton#stepper:pressed {background:%5;color:%1;}
             QTextEdit#typePreview {background:%1;color:%3;border:0;border-radius:8px;}
-            QFrame#socialShell {background:%1;border:1px solid %4;border-radius:14px;}
+            QFrame#socialShell {background:%1;border:0;}
+            QListWidget#shareFriends {border-radius:8px;padding:5px;}
+            QListWidget#shareFriends::item {padding:9px 10px;}
+            QListWidget#shareFriends::item:selected {background:%5;color:%1;}
+            QFrame#socialShell QRadioButton:disabled {color:%4;}
+            QFrame#socialShell QRadioButton:checked {color:%5;font-weight:bold;}
             QFrame#socialShell QLabel#socialHeading {font-weight:bold;color:%5;font-size:13pt;}
             QFrame#socialShell QToolButton {font-size:14pt;padding:0;}
             QFrame#socialShell QToolButton:hover {background:%7;}
             QFrame#socialShell QLineEdit {background:%2;border:1px solid %6;padding:10px 12px;border-radius:8px;}
             QFrame#socialShell QLineEdit:focus {border:1px solid %5;}
             QFrame#socialShell QPushButton {padding:7px 14px;}
-            QFrame#socialShell QPushButton#primary {padding:10px 22px;border-radius:8px;background:%5;color:%1;font-weight:600;}
+            QFrame#socialShell QPushButton#primary {padding:10px 22px;border-radius:8px;background:%5;color:%1;font-weight:bold;}
             QFrame#socialShell QPushButton#linkDanger {background:transparent;color:#bf5858;}
             QFrame#socialShell QPushButton#danger {background:#b54848;color:white;}
             QFrame#socialShell QPushButton#danger:hover {background:#993e3e;}
@@ -212,6 +272,10 @@ public:
             QFrame#socialShell QPushButton#primary:pressed {background:%4;color:%1;}
             QFrame#socialShell QLabel#helper {font-size:9pt;color:%5;}
             QLabel#presence {padding:10px 12px;background:%2;color:%5;border-radius:8px;}
+            QWidget#noteCard {background:transparent;}
+            QFrame#socialShell QPushButton#viewNote {background:%5;color:%1;border-radius:6px;margin:0;padding:0;font-size:9.5pt;}
+            QFrame#socialShell QPushButton#viewNote:hover,QFrame#socialShell QPushButton#viewNote:focus {background:%3;}
+            QFrame#socialShell QPushButton#viewNote:pressed {background:%4;}
             QListWidget#conversation,QLabel#emptyPeople {background:%2;border-radius:10px;border:none;padding:4px;}
             QListWidget#peopleList {background:%1;border:0;}
             QTabBar#socialTabs {background:%2;border-radius:9px;}
@@ -223,7 +287,7 @@ public:
             QFrame#medalOn QLabel,QFrame#medalOff QLabel {background:transparent;}
             QFrame#medalOn QLabel#stampOn {background:%5;border-radius:9px;}
             QFrame#medalOff QLabel#stampOff {background:%7;border-radius:9px;}
-            QLabel#locked {font-weight:600;}
+            QLabel#locked {font-weight:bold;}
             QFrame#socialShell QPushButton#primary:disabled {background:%6;color:%4;}
             QFrame#notificationDot {background:#e16251;border:1px solid %1;border-radius:4px;}
             QToolTip {color:%3;background:%2;border:1px solid %4;}

@@ -212,7 +212,7 @@ public:
         note->setObjectName("helper");
         panel.body->addWidget(note);
         connect(tabs,&QTabBar::currentChanged,pages,&QStackedWidget::setCurrentIndex);
-        panel.exec();
+        panel.showUntilClosed();
     }
 };
 }

@@ -2,7 +2,7 @@
 // 本地组播发现及加密好友通信。
 #ifndef _PINENOTE_NEARBY_H_
 #define _PINENOTE_NEARBY_H_
-#include "LocalUsers.h"
+#include "NoteShares.h"
 
 class Nearby : public QObject
 {
@@ -32,11 +32,21 @@ class Nearby : public QObject
 
     QHash<QByteArray,int> lastRank;
     int levelPulse=0;
+    int notePulse=0;
     void shareLevels() {
         if (m_mapSeen.isEmpty()) {
             return;
         }
-        // 只向已确认的联系人发加密等级，不在发现包中公开经验。
+        // 签名只走好友加密通道，发现包里不带签名。
+        if (m_iUser!=m_objStore.m_iUser) {
+            return;
+        }
+        auto profile=m_objStore.Run("SELECT bio FROM users WHERE id=?",{m_iUser});
+        if (!profile.next()) {
+            return;
+        }
+        const auto bio=profile.value(0).toString();
+        profile.finish();
         const bool heartbeat=(++levelPulse%10)==0;
         auto peers=m_objStore.Run("SELECT u.login,min(9999,1+(SELECT coalesce(sum(typed),0) FROM typing_runs WHERE uid=?)/1000) "
             "FROM users u JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id) "
@@ -46,6 +56,7 @@ class Nearby : public QObject
             const int rank=peers.value(1).toInt();
             if (m_mapSeen.contains(key)&&(heartbeat||lastRank.value(key)!=rank)) {
                 Send(key,"rank",QUuid::createUuid().toString(QUuid::WithoutBraces),QString::number(rank));
+                Send(key,"bio1",QUuid::createUuid().toString(QUuid::WithoutBraces),bio);
                 lastRank.insert(key,rank);
             }
         }
@@ -109,7 +120,8 @@ class Nearby : public QObject
 
     // 解除关系只清理待发消息，保留已经写入的聊天历史和成就。
     bool clearPending(qint64 owner,qint64 peer) {
-        return m_objStore.Run("DELETE FROM lan_events WHERE owner=? AND peer=? AND status='msg'",{owner,peer}).isActive()&&
+        return m_objStore.Run("DELETE FROM peer_profiles WHERE owner=? AND peer=?",{owner,peer}).isActive()&&
+            m_objStore.Run("DELETE FROM lan_events WHERE owner=? AND peer=? AND status IN ('msg','note1')",{owner,peer}).isActive()&&
             m_objStore.Run("UPDATE lan_events SET status='no',body='' WHERE owner=? AND peer=? AND status IN ('ask','in','yes','bond')",{owner,peer}).isActive();
     }
 
@@ -163,6 +175,12 @@ class Nearby : public QObject
         const bool c_bFriend=c_bExists&&objPair.value(1).toBool();
         const bool c_bSent=c_bExists&&objPair.value(0).toLongLong()==m_iUser;
         objPair.finish();
+        if (c_bFriend&&(c_strOp=="note1"||c_strOp=="noteCheck"||c_strOp=="noteConfirm"||c_strOp=="noted1"||c_strOp=="read1"||c_strOp=="part1")) {
+            if (shares.receive(c_iPeer,_bufKey,c_strOp,c_strId,c_strBody,friendship(m_iUser,c_iPeer))) {
+                Changed();
+            }
+            return;
+        }
         if (c_strOp=="remove") {
             receiveRemoval(_bufKey,c_iPeer,c_strId,c_strBody,c_bFriend,c_bSent);
             return;
@@ -228,6 +246,17 @@ class Nearby : public QObject
                 "DELETE FROM links WHERE sender=? AND target=? AND accepted=0",{m_iUser,c_iPeer}).numRowsAffected()==1)) {
                 return;
             }
+        }
+        else if (c_bFriend&&c_strOp=="bio1") {
+            if (c_strBody.size()<=100&&_arrData.at(3).isString()) {
+                auto saved=m_objStore.Run("INSERT INTO peer_profiles(owner,peer,bio) VALUES(?,?,?) "
+                    "ON CONFLICT(owner,peer) DO UPDATE SET bio=excluded.bio WHERE bio<>excluded.bio",
+                    {m_iUser,c_iPeer,c_strBody.trimmed()});
+                if (saved.numRowsAffected()==1) {
+                    Changed();
+                }
+            }
+            return;
         }
         else if (c_bFriend&&c_strOp=="rank") {
             const int rank=c_strBody.toInt();
@@ -315,6 +344,7 @@ class Nearby : public QObject
     // 心跳同时更新在线期限和等级，每轮最多重发 32 条给在线联系人。
     void Pulse()
     {
+        shares.expireSent();
         Publish("PN4H"+m_bufPublic+m_objStore.m_strNick.toUtf8());
         for (const auto &bufKey:m_mapSeen.keys())
         {
@@ -329,12 +359,13 @@ class Nearby : public QObject
             }
         }
         shareLevels();
-        auto objRows=m_objStore.Run("SELECT u.login,e.status,e.token,e.body FROM lan_events e JOIN users u ON u.id=e.peer WHERE e.owner=? AND e.status<>'seen' AND e.status IN ('ask','msg','remove') ORDER BY e.rowid",{m_iUser});
+        const bool retryUnseen=(notePulse++%5)==0;
+        auto objRows=m_objStore.Run("SELECT u.login,e.status,e.token,e.body FROM lan_events e JOIN users u ON u.id=e.peer WHERE e.owner=? AND e.status<>'seen' AND e.status IN ('ask','msg','remove','note1') ORDER BY (e.status='note1'),e.rowid",{m_iUser});
         int nSent=0;
         while (nSent<32&&objRows.next())
         {
             const auto c_bufKey=QByteArray::fromHex(objRows.value(0).toString().mid(5).toLatin1());
-            if (m_mapSeen.contains(c_bufKey))
+            if (m_mapSeen.contains(c_bufKey)||(retryUnseen&&objRows.value(1).toString()=="note1"))
             {
                 Send(c_bufKey,objRows.value(1).toString(),objRows.value(2).toString(),objRows.value(3).toString());
                 ++nSent;
@@ -354,11 +385,44 @@ class Nearby : public QObject
         }
     }
 public:
+    NoteShares shares{m_objStore};
+
+    bool shareNote(qint64 peer,const QString &name,const QByteArray &data) {
+        auto row=m_objStore.Run("SELECT login FROM users WHERE id=?",{peer});
+        if (!row.next()) {
+            return false;
+        }
+        const auto login=row.value(0).toString();
+        row.finish();
+        const bool remote=login.startsWith("@lan/");
+        if (remote&&(!active()||m_iUser!=m_objStore.m_iUser)) {
+            return false;
+        }
+        const auto key=remote?QByteArray::fromHex(login.mid(5).toLatin1()):QByteArray();
+        if (remote&&key.size()!=32) {
+            return false;
+        }
+        return shares.offer(peer,name,data,key,remote?friendship(m_iUser,peer):QStringLiteral("local"));
+    }
+
+    bool receiveNote(qint64 seq,qint64 peer) {
+        auto row=m_objStore.Run("SELECT login FROM users u JOIN links l ON (l.sender=? AND l.target=u.id) "
+            "OR (l.target=? AND l.sender=u.id) WHERE l.accepted=1 AND u.id=?",{m_iUser,m_iUser,peer});
+        if (!row.next()||m_iUser!=m_objStore.m_iUser||!active()) {
+            return false;
+        }
+        const auto login=row.value(0).toString();
+        return login.startsWith("@lan/")&&shares.start(seq,peer,QByteArray::fromHex(login.mid(5).toLatin1()),friendship(m_iUser,peer));
+    }
+
     QByteArray m_bufPublic;
     std::function<void()> m_fnChange;
     std::function<void()> m_fnList;
     explicit Nearby(LocalUsers &_objStore):m_objStore(_objStore)
     {
+        shares.send=[this](const QByteArray &key,const QString &op,const QString &token,const QString &body) {
+            Send(key,op,token,body);
+        };
         connect(&m_objPulse,&QTimer::timeout,this,&Nearby::Pulse);
         connect(&m_objSocket,&QUdpSocket::readyRead,this,[this]()
         {
@@ -382,6 +446,9 @@ public:
     }
     void Stop()
     {
+        shares.cancel();
+        shares.clearSent();
+        notePulse=0;
         m_objPulse.stop();
         m_objSocket.close();
         m_lstNets.clear();
@@ -452,6 +519,13 @@ public:
 #else
         return m_iUser>0&&!m_lstNets.isEmpty();
 #endif
+    }
+
+    void profileChanged() {
+        if (active()&&m_objStore.m_iUser==m_iUser) {
+            lastRank.clear();
+            shareLevels();
+        }
     }
 
     bool online(const QString &login) const {

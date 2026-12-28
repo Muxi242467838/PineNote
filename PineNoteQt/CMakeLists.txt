@@ -27,7 +27,7 @@ qt_add_executable(PineNote ${PINE_EXECUTABLE_OPTIONS} src/main.cpp ${APP_HEADERS
 set_source_files_properties(src/main.cpp PROPERTIES OBJECT_DEPENDS "${APP_HEADERS}")
 pine_configure_platform(PineNote)
 target_link_libraries(PineNote PRIVATE Qt6::CorePrivate Qt6::GuiPrivate Qt6::Widgets Qt6::Sql Qt6::Concurrent Qt6::Network)
-qt_import_plugins(PineNote INCLUDE ${PINE_PLATFORM_PLUGINS} Qt6::QSQLiteDriverPlugin Qt6::QJpegPlugin Qt6::QICOPlugin)
+qt_import_plugins(PineNote INCLUDE ${PINE_PLATFORM_PLUGINS} Qt6::QSQLiteDriverPlugin Qt6::QJpegPlugin Qt6::QICOPlugin Qt6::QGifPlugin)
 qt_add_resources(PineNote embedded PREFIX "/" BASE "src" FILES src/PineNote.ico src/demo.md src/themes.txt src/navigation.txt src/sprites.txt src/medals.txt src/schema.sql)
 
 if(PINE_CHECK)

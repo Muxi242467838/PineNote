@@ -1,5 +1,6 @@
 #pragma once
 #include "Base.h"
+#include <type_traits>
 
 // 用整数物理像素画点阵，避免 Windows 125% / 150% 时对小图二次插值。
 class PixelIcon final : public QIconEngine {
@@ -46,6 +47,53 @@ public:
     }
     void paint(QPainter *p,const QRect &rect,QIcon::Mode mode,QIcon::State state) override {
         p->drawPixmap(rect.topLeft(),scaledPixmap(rect.size(),mode,state,p->device()->devicePixelRatioF()));
+    }
+};
+
+// 大纲和文件树共用像素箭头，分支区域整块铺底，避免系统选中色从圆角外露出。
+template<class Tree>
+class PixelTree final : public Tree
+{
+    const Theme &m_objTheme;
+public:
+    PixelTree(const Theme &_objTheme,QWidget *_pParent):Tree(_pParent),m_objTheme(_objTheme)
+    {
+        this->setRootIsDecorated(true);
+        this->setIndentation(22);
+    }
+
+    // 保留树控件的折叠操作，只替换分支箭头的绘制。
+    void drawBranches(QPainter *_pPainter,const QRect &_rcArea,const QModelIndex &_objIndex) const override
+    {
+        if (!_pPainter||!_objIndex.isValid()||_rcArea.isEmpty())
+        {
+            return;
+        }
+        _pPainter->fillRect(_rcArea,m_objTheme.m_clrPanel);
+        const bool c_bParent=this->model()->hasChildren(_objIndex);
+        const bool c_bRight=c_bParent&&!this->isExpanded(_objIndex);
+        QColor clrInk=this->currentIndex()==_objIndex?m_objTheme.m_clrAccent:m_objTheme.m_clrMuted;
+        const int c_nX=_rcArea.right()-this->indentation()/2;
+        const int c_nY=_rcArea.center().y();
+        if (!c_bParent) {
+            if constexpr (std::is_same_v<Tree,QTreeWidget>) {
+                _pPainter->fillRect(c_nX-2,c_nY-2,4,4,clrInk);
+            }
+            return;
+        }
+        for (int n=0;n<4;++n)
+        {
+            const int c_nSpan=(7-2*n)*2;
+            const int c_nOffset=(n-2)*2;
+            if (c_bRight)
+            {
+                _pPainter->fillRect(c_nX+c_nOffset,c_nY-c_nSpan/2,2,c_nSpan,clrInk);
+            }
+            else
+            {
+                _pPainter->fillRect(c_nX-c_nSpan/2,c_nY+c_nOffset,c_nSpan,2,clrInk);
+            }
+        }
     }
 };
 

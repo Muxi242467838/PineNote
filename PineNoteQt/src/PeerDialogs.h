@@ -59,7 +59,7 @@ public:
 enum class PeerAction { None,Accept,Decline,Remove };
 
 inline PeerAction inspectPeer(QWidget *parent,const Theme &theme,const QString &name,const QString &identity,
-                              const QString &bio,int level,bool incoming) {
+                              const QString &bio,const int &level,bool incoming) {
     PineDialog card(parent,theme,incoming?"好友申请":"好友资料");
     card.setFixedWidth(428);
     auto banner=new PersonBanner(&card,theme);
@@ -72,7 +72,7 @@ inline PeerAction inspectPeer(QWidget *parent,const Theme &theme,const QString &
     hint->setTextInteractionFlags(Qt::TextSelectableByMouse);
     hint->setWordWrap(true);
     hint->setText(incoming?"对方想添加你为好友。请核对上方身份信息，确认后即可互发消息。":
-                  bio.isEmpty()?"添加于本机通讯录，聊天记录保留在这台电脑上。":bio);
+                  bio.isEmpty()?"暂无个性签名":"个性签名\n"+bio);
     card.body->addWidget(hint);
     auto row=new QHBoxLayout;
     auto cancel=new QPushButton(incoming?"稍后处理":"关闭",&card);
@@ -108,6 +108,22 @@ inline PeerAction inspectPeer(QWidget *parent,const Theme &theme,const QString &
         result=incoming?PeerAction::Accept:PeerAction::Remove;
         card.accept();
     });
-    card.exec();
+    // 聊天窗口会刷新昵称和签名，打开的资料卡也跟随变化，不覆盖删除确认。
+    QTimer refresh;
+    if (!incoming) {
+        QObject::connect(&refresh,&QTimer::timeout,&card,[&] {
+            if (other->isHidden()) {
+                return;
+            }
+            const auto text=bio.isEmpty()?QString("暂无个性签名"):"个性签名\n"+bio;
+            if (hint->text()!=text) {
+                hint->setText(text);
+                card.adjustSize();
+            }
+            banner->setPerson(name,identity,level);
+        });
+        refresh.start(1000);
+    }
+    card.showProfile();
     return result;
 }

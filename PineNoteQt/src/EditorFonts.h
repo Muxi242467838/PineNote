@@ -45,6 +45,6 @@ struct EditorFonts {
         QFont result;
         result.setFamilies(families(isCode,isTitle));
         result.setPointSize(size);
-        return result;
+        return smoothFont(result);
     }
 };
