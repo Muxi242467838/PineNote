@@ -2,7 +2,7 @@
 
 **Local Markdown, ready to share.** Open a single Windows executable and write offline in ordinary UTF-8 files. Save with `Ctrl + S`, copy a long image into chat, print a PDF or keep editing a DOCX. The interface is in Chinese.
 
-[Download PineNote preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.28.2/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.28.2) · [中文](README.md)
+[Download PineNote preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.28.3/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.28.3) · [中文](README.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -47,6 +47,8 @@ Large notes in source mode render the first screen first. Editing a line only re
 </details>
 
 ### Nearby friends and writing progress
+
+Search contacts by nickname and read their bios next to their levels. Recent chats show message previews and unread counts in chronological order, newest first.
 
 Click the paper plane to share a read-only snapshot of your note. Review optional images before sending and check invitation delivery in chat. Both devices must be online to open a snapshot. Profile updates, including clearing your bio, sync with confirmed LAN friends.
 

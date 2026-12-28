@@ -2,7 +2,7 @@
 
 **在同一页写 Markdown、看排版。** 在 Windows 上打开一个 EXE 就能离线写作。按 `Ctrl + S` 保存普通 UTF-8 文件，写完可复制成长图、打印成 PDF，或导出 DOCX 继续编辑。
 
-[下载 PineNote 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.28.2/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.28.2) · [English](README_EN.md)
+[下载 PineNote 单文件预览版 · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.28.3/PineNote.exe) · [版本说明与 SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/preview-2026.12.28.3) · [English](README_EN.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -51,6 +51,8 @@
 </details>
 
 ### 同网好友与写作成就
+
+好友列表按昵称排序，等级旁可查看签名。最近会话按消息时间排序，显示消息摘要和未读数。点击「发起聊天」可直接搜索好友。
 
 点击工具栏的纸飞机，把当前笔记作为只读快照发给好友。勾选「附带图片」后可以核对缩略图，聊天卡片会显示邀请是否送达。好友打开快照时双方需要在线。修改或清空个性签名后，已添加的局域网好友也能看到变化。
 
