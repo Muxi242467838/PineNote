@@ -137,15 +137,26 @@ public:
         p->drawRoundedRect(area,9,9);
         const QRect avatar(area.left()+7,area.center().y()-17,34,34);
         paintAvatar(p,avatar,name,colors);
-        if (index.data(Qt::UserRole+3).toBool()) {
-            p->setBrush(QColor("#de6262"));
-            p->drawEllipse(avatar.topRight(),4,4);
-        }
         int x=avatar.right()+10;
         int width=qMax(1,area.right()-x-6);
+        int nameWidth=width;
+        const int count=index.data(Qt::UserRole+3).toInt();
+        if (chat&&count>0) {
+            const auto label=count>99?QString("99+"):QString::number(count);
+            auto badgeFont=opt.font;
+            badgeFont.setPointSizeF(8);
+            p->setFont(badgeFont);
+            const int size=qMax(18,p->fontMetrics().horizontalAdvance(label)+10);
+            const QRect badge(area.right()-size-7,area.top()+6,size,17);
+            p->setBrush(QColor("#c64950"));
+            p->drawRoundedRect(badge,8,8);
+            p->setPen(Qt::white);
+            p->drawText(badge,Qt::AlignCenter,label);
+            nameWidth=qMax(1,width-size-6);
+        }
         p->setPen(colors.m_clrInk);
         p->setFont(opt.font);
-        p->drawText(QRect(x,area.top()+4,width,22),Qt::AlignVCenter,p->fontMetrics().elidedText(name,Qt::ElideRight,width));
+        p->drawText(QRect(x,area.top()+4,nameWidth,22),Qt::AlignVCenter,p->fontMetrics().elidedText(name,Qt::ElideRight,nameWidth));
         if (chat) {
             auto small=opt.font;
             small.setPointSizeF(9);
@@ -158,7 +169,18 @@ public:
             }
             p->drawText(QRect(x,area.top()+25,width,21),Qt::AlignVCenter,p->fontMetrics().elidedText(index.data(Qt::UserRole+4).toString(),Qt::ElideRight,width));
         } else {
-            Writing::pixels(*p,"Lv."+index.data(Qt::UserRole+2).toString(),x,area.top()+31,2,colors.m_clrAccent);
+            const auto level="Lv."+index.data(Qt::UserRole+2).toString();
+            Writing::pixels(*p,level,x,area.top()+31,2,colors.m_clrAccent);
+            const int offset=Writing::textWidth(level,2)+10;
+            const auto bio=index.data(Qt::UserRole+4).toString();
+            if (!bio.isEmpty()&&width>offset+15) {
+                auto small=opt.font;
+                small.setPointSizeF(9);
+                p->setFont(small);
+                p->setPen(colors.m_clrAccent);
+                p->drawText(QRect(x+offset,area.top()+25,width-offset,21),Qt::AlignVCenter,
+                            p->fontMetrics().elidedText(bio,Qt::ElideRight,width-offset));
+            }
         }
         p->restore();
     }

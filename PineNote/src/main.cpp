@@ -8,7 +8,7 @@
 int main(int _nArgc,char **_ppArgv)
 {
     QApplication objApp(_nArgc,_ppArgv);
-    QCoreApplication::setApplicationName("PineNoteQt");
+    QCoreApplication::setApplicationName("PineNote");
     QApplication::setStyle("Fusion");
     QApplication::setFont(smoothFont(QApplication::font()));
 #ifdef PINE_CHECK

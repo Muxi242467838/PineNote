@@ -229,6 +229,7 @@ public:
     }
     QList<QLabel*> m_lstTitles;
     QList<QPushButton*> m_lstOpen;
+    QLineEdit *friendSearch=nullptr;
     QList<QListWidget*> m_lstContacts;
     std::function<void(int)> widthChanged;
 
@@ -311,6 +312,13 @@ public:
             pOpen->setObjectName("primary");
             pColumn->addWidget(pOpen);
             m_lstOpen.append(pOpen);
+            if (n==2) {
+                friendSearch=new QLineEdit(pPage);
+                friendSearch->setPlaceholderText("搜索好友昵称");
+                friendSearch->setClearButtonEnabled(true);
+                friendSearch->hide();
+                pColumn->addWidget(friendSearch);
+            }
             auto *pList=new QListWidget(pPage);
             pColumn->addWidget(pList,1);
             m_lstContacts.append(pList);

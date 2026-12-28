@@ -89,7 +89,10 @@ inline QString DataRoot()
     {
         return c_strTest;
     }
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    // 已使用预览版的用户继续读取原目录，避免账号、设置和图片失联。
+    const auto current=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const auto legacy=current+"Qt";
+    return QDir(legacy).exists()?legacy:QDir(current).filePath("desktop");
 }
 
 // 每个字符对应一个像素格，点号留空，井号和其余字符分别使用主色与亮色。

@@ -1,4 +1,4 @@
-# PineNote Qt · Windows x64
+# PineNote · Windows x64
 
 本目录为独立的 C++17 客户端。使用 Visual Studio 2022 Community 的“使用 C++ 的桌面开发”工作负载、MSVC v143 x64、Windows SDK、CMake 3.22 或以上、Ninja 和 PowerShell 7。其他 VS 版本请调整 build.ps1 中的安装目录。以下操作从本目录下的 x64 Native Tools 命令提示符执行。
 

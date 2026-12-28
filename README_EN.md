@@ -2,7 +2,7 @@
 
 **Local Markdown, ready to share.** Open a single Windows executable and write offline in ordinary UTF-8 files. Save with `Ctrl + S`, copy a long image into chat, print a PDF or keep editing a DOCX. The interface is in Chinese.
 
-[Download Qt preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28.2/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28.2) · [Stable v1.1.1](#stable-winforms-client) · [中文](README.md)
+[Download PineNote preview · Windows x64](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.28.2/PineNote.exe) · [Release notes and SHA-256](https://github.com/Muxi242467838/PineNote/releases/tag/qt-preview-2026.12.28.2) · [Stable v1.1.1](#stable-winforms-client) · [中文](README.md)
 
 <a href="https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4">
   <picture>
@@ -11,9 +11,9 @@
   </picture>
 </a>
 
-[Download the 40-second film with music · 1080p · optional English subtitles](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [Qt client](PineNoteQt) · [Build and relink](PineNoteQt/BUILD.md)
+[Download the 40-second film with music · 1080p · optional English subtitles](https://github.com/Muxi242467838/PineNote/releases/download/qt-preview-2026.12.27/PineNote-Intro.mp4) · [PineNote client](PineNote) · [Build and relink](PineNote/BUILD.md)
 
-## Qt preview · 2026-12-28
+## PineNote preview · 2026-12-28
 
 Move the cursor into a passage to reveal its Markdown markers. Move away to read formatted paragraphs, tasks and code. The pixel toolbar tracks the heading level and highlights active formatting. Press bold, italic or inline code again to turn it off.
 
@@ -50,7 +50,7 @@ Large notes in source mode render the first screen first. Editing a line only re
 
 Click the paper plane to share a read-only snapshot of your note. Review optional images before sending and check invitation delivery in chat. Both devices must be online to open a snapshot. Profile updates, including clearing your bio, sync with confirmed LAN friends.
 
-Sign in on both devices with matching Qt builds. Enable discovery on a trusted LAN that allows multicast. Verify the short code before accepting a request. Messages queued while a friend is offline retry when both devices are available. Removing a friend stops pending sends and retains local chat history.
+Sign in on both devices with matching PineNote builds. Enable discovery on a trusted LAN that allows multicast. Verify the short code before accepting a request. Messages queued while a friend is offline retry when both devices are available. Removing a friend stops pending sends and retains local chat history.
 
 Earn one XP per typed non-whitespace character, excluding paste. Level up every 1,000 XP to a maximum of 9,999. See friends’ levels and collect 14 achievements for writing and social milestones.
 

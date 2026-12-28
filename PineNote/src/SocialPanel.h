@@ -679,6 +679,15 @@ class SocialPanel : public QObject
         Refresh();
     }
 
+    void filterFriends() {
+        const auto term=m_pSide->friendSearch->text().trimmed();
+        auto list=m_pSide->m_lstContacts[0];
+        for (int i=0;i<list->count();++i) {
+            auto item=list->item(i);
+            item->setHidden(!item->text().contains(term,Qt::CaseInsensitive));
+        }
+    }
+
     void Refresh()
     {
         const auto c_iMe=m_objStore.m_iUser;
@@ -690,6 +699,10 @@ class SocialPanel : public QObject
         };
         const auto top=compactName(m_pTop);
         const auto bottom=compactName(m_pBottom);
+        m_pSide->friendSearch->setVisible(c_iMe!=0);
+        if (!c_iMe) {
+            m_pSide->friendSearch->clear();
+        }
         m_pTop->setText(c_iMe?top:QString("登录"));
         m_pBottom->setText(c_iMe?"●  "+bottom:QString("登录 / 注册"));
         if (!c_iMe) {
@@ -705,7 +718,8 @@ class SocialPanel : public QObject
         // 按会话索引分别定位双方最新消息，不再合并扫描每一条历史记录。
         auto rows=m_objStore.Run(R"SQL(
             WITH friends AS (
-                SELECT u.id,u.nick,
+                SELECT u.id,u.nick,CASE WHEN u.login LIKE '@lan/%' THEN
+                  (SELECT bio FROM peer_profiles WHERE owner=? AND peer=u.id) ELSE u.bio END signature,
                   coalesce((SELECT max(seq) FROM chat WHERE sender=? AND target=u.id),0) sent,
                   coalesce((SELECT max(seq) FROM chat WHERE sender=u.id AND target=?),0) received,
                   coalesce(s.lastseq,0) seen,
@@ -714,12 +728,17 @@ class SocialPanel : public QObject
                 FROM users u JOIN links l ON (l.sender=? AND l.target=u.id) OR (l.target=? AND l.sender=u.id)
                 LEFT JOIN seenchat s ON s.reader=? AND s.peer=u.id WHERE l.accepted=1
             )
-            SELECT id,nick,max(sent,received) latest,received>seen,lvl,coalesce(n.name,substr(c.body,1,80)),n.seq IS NOT NULL
+            SELECT id,nick,max(sent,received) latest,
+                CASE WHEN received>seen THEN (SELECT count(*) FROM
+                  (SELECT 1 FROM chat WHERE sender=friends.id AND target=? AND seq>friends.seen LIMIT 100)) ELSE 0 END,
+                lvl,coalesce(n.name,substr(c.body,1,80)),n.seq IS NOT NULL,signature
             FROM friends LEFT JOIN chat c ON c.seq=max(sent,received) LEFT JOIN note_shares n ON n.seq=c.seq ORDER BY latest DESC,id
-        )SQL",{c_iMe,c_iMe,c_iMe,c_iMe,c_iMe});
+        )SQL",{c_iMe,c_iMe,c_iMe,c_iMe,c_iMe,c_iMe,c_iMe});
         if (!rows.isActive()) {
             return;
         }
+        const auto selected=m_pSide->m_lstContacts[0]->currentItem();
+        const auto selectedId=selected?selected->data(Qt::UserRole):QVariant();
         int counts[2]={};
         bool unread=false;
         while (rows.next()) {
@@ -734,8 +753,13 @@ class SocialPanel : public QObject
                 item->setData(Qt::UserRole,rows.value(0));
                 item->setData(Qt::UserRole+1,rows.value(1));
                 item->setData(Qt::UserRole+2,rows.value(4));
-                item->setData(Qt::UserRole+3,prefs.m_bAlerts&&rows.value(3).toBool());
-                item->setData(Qt::UserRole+4,n?rows.value(5):QVariant());
+                item->setData(Qt::UserRole+3,n&&prefs.m_bAlerts?rows.value(3).toInt():0);
+                const auto detail=rows.value(n?5:7).toString().simplified();
+                item->setData(Qt::UserRole+4,detail);
+                item->setToolTip(detail.toHtmlEscaped());
+                if (!n&&rows.value(0)==selectedId) {
+                    list->setCurrentItem(item);
+                }
                 item->setData(Qt::UserRole+5,n&&rows.value(6).toBool());
             }
         }
@@ -745,8 +769,10 @@ class SocialPanel : public QObject
                 delete list->takeItem(list->count()-1);
             }
             m_pSide->m_lstTitles[n]->setText(QString(n?"好友消息   %1":"好友列表   %1").arg(counts[n]));
-            m_pSide->m_lstOpen[n]->setText("局域网 / 加好友");
+            m_pSide->m_lstOpen[n]->setText(n?"发起聊天":"局域网 / 加好友");
         }
+        m_pSide->m_lstContacts[0]->sortItems();
+        filterFriends();
         auto objPending=m_objStore.Run("SELECT count(*) FROM links WHERE target=? AND accepted=0",{c_iMe});
         const bool pending=objPending.next()&&objPending.value(0).toInt()>0;
         m_pSide->updateIndicators(prefs.m_bAlerts&&pending,prefs.m_bAlerts&&unread);
@@ -914,7 +940,19 @@ public:
             return false;
         }
         Refresh();
+        m_objStore.Run("UPDATE users SET bio='松间读书' WHERE id=2",{});
+        Refresh();
         auto chatList=m_pSide->m_lstContacts[1];
+        auto contacts=m_pSide->m_lstContacts[0];
+        auto matches=contacts->findItems("青禾",Qt::MatchExactly);
+        if (matches.size()!=1||matches.first()->data(Qt::UserRole+4).toString()!="松间读书"||
+            !chatList->count()||chatList->item(0)->data(Qt::UserRole+4).toString()=="松间读书") {
+            return false;
+        }
+        m_pSide->friendSearch->setText("晚风");
+        saved=saved&&matches.first()->isHidden();
+        m_pSide->friendSearch->clear();
+        saved=saved&&!matches.first()->isHidden();
         m_pSide->Navigate(3);
         QApplication::processEvents();
         if (!chatList->isVisible()||!chatList->count()||!m_pSide->window()->grab().save("review-studio.png")) {
@@ -1091,10 +1129,17 @@ public:
         }
         connect(_pTop,&QPushButton::clicked,this,&SocialPanel::Account);
         connect(_pBottom,&QPushButton::clicked,this,&SocialPanel::Account);
-        for (auto *pButton:_pSide->m_lstOpen)
-        {
-            connect(pButton,&QPushButton::clicked,this,&SocialPanel::Account);
-        }
+        connect(_pSide->friendSearch,&QLineEdit::textChanged,this,&SocialPanel::filterFriends);
+        connect(_pSide->m_lstOpen[0],&QPushButton::clicked,this,&SocialPanel::Account);
+        connect(_pSide->m_lstOpen[1],&QPushButton::clicked,this,[this] {
+            if (!m_objStore.m_iUser) {
+                Account();
+                return;
+            }
+            m_pSide->Navigate(2);
+            m_pSide->friendSearch->setFocus();
+            m_pSide->friendSearch->selectAll();
+        });
         for (auto *pList:_pSide->m_lstContacts)
         {
             connect(pList,&QListWidget::itemActivated,this,[this](QListWidgetItem *_pItem)
